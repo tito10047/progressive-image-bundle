@@ -116,6 +116,14 @@ final class DeferredMetadataTest extends PGITestCase
         $this->assertMatchesRegularExpression('/hash-value="L[^"]{5,}"/', $this->render());
     }
 
+    public function testCorruptUploadRendersTheErrorOverlayInsteadOfFailingThePage(): void
+    {
+        file_put_contents($this->root.'/uploads/photo.png', 'a truncated upload');
+        $this->boot('sync');
+
+        $this->assertStringContainsString('progressive-image-error-overlay', $this->render());
+    }
+
     private function boot(string $strategy): void
     {
         self::bootKernel([

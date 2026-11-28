@@ -69,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   original without counting as pending (the fragment cache still skips the render).
   Permanent failures (`SourceNotFound`, `InvalidSourceImage`, invalid spec) are rethrown as
   `UnrecoverableMessageHandlingException`.
+- A corrupt or unsupported image file took the whole page down: the analyzer's
+  `ImageProcessingException` escaped `<twig:pgi:Image>`, and with no cache entry written it
+  was decoded (and failed) again on every render. `MetadataReader` now remembers such a
+  source for `metadata.missing_ttl` (or until the file is replaced) and serves
+  `fallback_image` if configured; the component renders the error overlay and logs a
+  warning. `warm()` and the warm command still report the error.
 - The test suite's kernel imported the bundle's own `config/services.php` as application
   configuration, which overrode every argument the extension sets on `MetadataReader`
   (`ttl`, `fallback_image`, `driver`, `loader`), so none of them was actually tested.

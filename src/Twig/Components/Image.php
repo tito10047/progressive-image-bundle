@@ -18,6 +18,7 @@ use Tito10047\ProgressiveImageBundle\Decorators\PathDecoratorInterface;
 use Tito10047\ProgressiveImageBundle\DTO\BreakpointAssignment;
 use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
 use Tito10047\ProgressiveImageBundle\DTO\ResponsiveAttributesInterface;
+use Tito10047\ProgressiveImageBundle\Exception\ImageProcessingException;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\ProgressiveImageBundle;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReaderInterface;
@@ -88,7 +89,9 @@ final class Image
 
         try {
             $this->metadata = $this->analyzer->getMetadata($this->src);
-        } catch (PathResolutionException $e) {
+        } catch (PathResolutionException|ImageProcessingException $e) {
+            // A missing or broken image must not take the whole page down: it renders with
+            // the error overlay instead.
             $this->metadata = null;
             $this->logger?->warning('Could not resolve metadata for image "{src}": {message}', [
                 'src' => $this->src,

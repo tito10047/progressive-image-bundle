@@ -19,6 +19,7 @@ use Tito10047\ProgressiveImageBundle\Analyzer\ImageAnalyzerInterface;
 use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
 use Tito10047\ProgressiveImageBundle\Event\ImageMetadataDeferredEvent;
 use Tito10047\ProgressiveImageBundle\Event\ImageNotFoundEvent;
+use Tito10047\ProgressiveImageBundle\Exception\ImageProcessingException;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\Loader\FileSystemLoader;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
@@ -118,6 +119,38 @@ class MetadataReaderTest extends TestCase
         $this->assertNotResolvable($reader, 'missing.png');
         $this->assertCount(2, $this->events);
         $this->assertInstanceOf(ImageNotFoundEvent::class, $this->events[1]);
+    }
+
+    public function testCorruptFileIsAnalyzedOnceAndRememberedUntilReplaced(): void
+    {
+        file_put_contents($this->root.'/image.png', 'a truncated upload');
+        $reader = $this->reader();
+
+        $this->assertUnanalyzable($reader, 'image.png');
+        $this->assertUnanalyzable($reader, 'image.png');
+        $this->assertSame(1, $this->analyzer->calls(), 'A corrupt file must not be decoded again on every render.');
+        $this->assertSame([], $this->events, 'A corrupt file is not a missing one.');
+
+        $this->fs->copy(self::FIXTURE, $this->root.'/image.png', true);
+        touch($this->root.'/image.png', time() + 10);
+
+        $this->assertSame(100, $reader->getMetadata('image.png')->width);
+    }
+
+    public function testCorruptFileRendersTheFallbackWhenConfigured(): void
+    {
+        file_put_contents($this->root.'/broken.png', 'a truncated upload');
+
+        $this->assertSame(100, $this->reader(fallbackPath: 'image.png')->getMetadata('broken.png')->width);
+    }
+
+    public function testWarmOfACorruptFileReportsTheAnalysisError(): void
+    {
+        file_put_contents($this->root.'/image.png', 'a truncated upload');
+
+        $this->expectException(ImageProcessingException::class);
+
+        $this->reader()->warm('image.png');
     }
 
     public function testFallbackMetadataIsComputedOnceAndSharedAcrossDifferentBrokenSources(): void
@@ -257,6 +290,16 @@ class MetadataReaderTest extends TestCase
             $pendingTtl,
             $missingTtl,
         );
+    }
+
+    private function assertUnanalyzable(MetadataReader $reader, string $src): void
+    {
+        try {
+            $reader->getMetadata($src);
+            $this->fail(sprintf('Expected "%s" not to be analyzable.', $src));
+        } catch (ImageProcessingException $e) {
+            $this->assertStringContainsString('cannot be analyzed', $e->getMessage());
+        }
     }
 
     private function assertNotResolvable(MetadataReader $reader, string $src): void

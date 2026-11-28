@@ -18,7 +18,9 @@ use Tito10047\ProgressiveImageBundle\Analyzer\ImageAnalyzerInterface;
 use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
 use Tito10047\ProgressiveImageBundle\Event\ImageMetadataDeferredEvent;
 use Tito10047\ProgressiveImageBundle\Event\ImageNotFoundEvent;
+use Tito10047\ProgressiveImageBundle\Exception\ImageProcessingException;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
+use Tito10047\ProgressiveImageBundle\Exception\UnsupportedImageTypeException;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
 use Tito10047\ProgressiveImageBundle\Metadata\MetadataCacheEntry;
 use Tito10047\ProgressiveImageBundle\Resolver\PathResolverInterface;
@@ -37,7 +39,8 @@ final class MetadataReader implements MetadataReaderInterface
      *                            listeners, instead of analyzing them within the request
      * @param int  $pendingTtl    Seconds a deferred source keeps its provisional metadata
      *                            before it is deferred (and the event dispatched) again
-     * @param int  $missingTtl    Seconds an unresolvable source is remembered as such
+     * @param int  $missingTtl    Seconds an unresolvable or unanalyzable source is remembered
+     *                            as such
      */
     public function __construct(
         private readonly EventDispatcherInterface $dispatcher,
@@ -64,9 +67,9 @@ final class MetadataReader implements MetadataReaderInterface
 
         // Dispatched only once the entry is stored, so listeners (which may well call
         // warm() for this very source) never run inside the cache computation.
-        if ($computed && null === $entry->metadata) {
+        if ($computed && $entry->isUnresolvable()) {
             $this->dispatchEvent($src);
-        } elseif ($computed && !$entry->isComplete()) {
+        } elseif ($computed && null !== $entry->metadata && !$entry->isComplete()) {
             $this->dispatcher->dispatch(new ImageMetadataDeferredEvent($src), ImageMetadataDeferredEvent::NAME);
         }
 
@@ -74,11 +77,15 @@ final class MetadataReader implements MetadataReaderInterface
             return $entry->metadata;
         }
 
-        if (null === $this->fallbackPath) {
-            throw new PathResolutionException(\sprintf('Source image not resolvable "%s"', $src));
+        if (null !== $this->fallbackPath) {
+            return $this->getFallbackMetadata($this->fallbackPath);
         }
 
-        return $this->getFallbackMetadata($this->fallbackPath);
+        if (null !== $error = $entry->analysisError()) {
+            throw new ImageProcessingException(\sprintf('Source image "%s" cannot be analyzed: %s', $src, $error));
+        }
+
+        throw new PathResolutionException(\sprintf('Source image not resolvable "%s"', $src));
     }
 
     public function warm(string $src, bool $force = false): bool
@@ -146,7 +153,15 @@ final class MetadataReader implements MetadataReaderInterface
 
         // Without readable header dimensions (a remote source, or a format getimagesize()
         // does not know) there is nothing worth rendering provisionally: analyze right away.
-        return $this->analyze($path, $item);
+        try {
+            return $this->analyze($path, $item);
+        } catch (ImageProcessingException|UnsupportedImageTypeException $e) {
+            // Remembered like a missing source, so a corrupt upload is not decoded again on
+            // every render; replacing the file invalidates the entry through its fingerprint.
+            $item->expiresAfter($this->missingTtl);
+
+            return MetadataCacheEntry::unanalyzable($path, $e->getMessage());
+        }
     }
 
     private function analyze(string $path, ItemInterface $item): MetadataCacheEntry

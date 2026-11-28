@@ -17,6 +17,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Tito10047\ProgressiveImageBundle\Decorators\PathDecoratorInterface;
 use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
+use Tito10047\ProgressiveImageBundle\Exception\ImageProcessingException;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReaderInterface;
 use Tito10047\ProgressiveImageBundle\Service\PreloadCollector;
@@ -74,6 +75,21 @@ class ProgressiveImageComponentTest extends TestCase
         $component->src = 'test.jpg';
         $component->postMount();
 
+        $this->assertFalse($component->isPlaceholderPending());
+    }
+
+    public function testCorruptImageRendersAsMissingInsteadOfFailingThePage(): void
+    {
+        $reader = $this->createStub(MetadataReaderInterface::class);
+        $reader->method('getMetadata')->willThrowException(new ImageProcessingException('GD could not load image'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning');
+
+        $component = new Image($reader, [], null, $this->createStub(PreloadCollector::class), logger: $logger);
+        $component->src = 'broken.jpg';
+        $component->postMount();
+
+        $this->assertNull($component->getHash());
         $this->assertFalse($component->isPlaceholderPending());
     }
 

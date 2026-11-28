@@ -22,7 +22,8 @@ interface MetadataReaderInterface
      * source seen for the first time is either analyzed right away or returned with its
      * dimensions only (no placeholder hash) while the analysis runs outside the request.
      *
-     * @throws PathResolutionException If neither the source nor the fallback image resolves
+     * @throws PathResolutionException  If neither the source nor the fallback image resolves
+     * @throws ImageProcessingException If the source cannot be analyzed and no fallback image is configured
      */
     public function getMetadata(string $src): ImageMetadata;
 

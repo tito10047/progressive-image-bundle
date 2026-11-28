@@ -15,8 +15,8 @@ use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
 
 /**
  * What MetadataReader stores per source: the metadata itself (or the fact that the source
- * could not be resolved) plus a fingerprint of the file it was computed from, so a cache
- * entry outlives deploys yet never outlives the file it describes.
+ * could not be resolved or analyzed) plus a fingerprint of the file it was computed from, so
+ * a cache entry outlives deploys yet never outlives the file it describes.
  *
  * @internal
  */
@@ -26,6 +26,7 @@ final class MetadataCacheEntry
         public readonly ?ImageMetadata $metadata,
         private readonly ?string $path,
         private readonly ?string $fingerprint,
+        private readonly ?string $analysisError = null,
     ) {
     }
 
@@ -37,6 +38,25 @@ final class MetadataCacheEntry
     public static function unresolvable(): self
     {
         return new self(null, null, null);
+    }
+
+    /**
+     * The source exists but cannot be analyzed (a corrupt or unsupported file). Carries the
+     * file's fingerprint, so replacing the file is picked up right away.
+     */
+    public static function unanalyzable(string $path, string $error): self
+    {
+        return new self(null, $path, self::fingerprintOf($path), $error);
+    }
+
+    public function isUnresolvable(): bool
+    {
+        return null === $this->metadata && null === $this->analysisError;
+    }
+
+    public function analysisError(): ?string
+    {
+        return $this->analysisError;
     }
 
     public function isComplete(): bool

@@ -48,7 +48,7 @@ final class TransparentCacheExtensionTest extends TestCase
     {
         $cache = new TagAwareAdapter(new ArrayAdapter());
         $tracker = new PendingGenerationTracker();
-        $tracker->markFailed(new VariantId('abc'));
+        $tracker->markUnavailable(new VariantId('abc'));
         $extension = new TransparentCacheExtension($cache, null, $tracker);
 
         $extension->saveToCache('<img>', 'my-key');

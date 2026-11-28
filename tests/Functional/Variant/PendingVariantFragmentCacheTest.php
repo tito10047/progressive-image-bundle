@@ -104,34 +104,58 @@ final class PendingVariantFragmentCacheTest extends PGITestCase
         $this->assertSame($queued, $this->queuedSoFar(), 'Renders before a worker caught up must not queue the same variants again.');
     }
 
-    public function testVariantsOfAMissingSourceStopBeingQueuedAndDoNotKeepThePagePending(): void
+    public function testVariantsOfAMissingSourceAreNotQueuedUntilItAppears(): void
     {
-        $this->renderRequest('/missing.png');
-        $sent = $this->transport()->getSent();
-        $this->assertNotEmpty($sent);
-        foreach ($sent as $envelope) {
+        $html = $this->renderRequest('/late.png');
+
+        $this->assertSame(0, $this->queuedSoFar(), 'Variants of a missing source can only fail: nothing to queue.');
+        $this->assertFalse($this->tracker()->hasPending(), 'A missing source must not force the response to no-store.');
+        $this->assertStringNotContainsString('/media/pgi/', $html);
+        $this->assertSame([], $this->fragmentCacheKeys(), 'Must not freeze the stand-in: the source may still appear.');
+
+        (new SymfonyFilesystem())->copy(__DIR__.'/../../Fixtures/test_800x800.png', $this->root.'/public/late.png');
+        $this->renderRequest('/late.png');
+
+        $this->assertGreaterThan(0, $this->queuedSoFar());
+        $this->assertTrue($this->tracker()->hasPending());
+    }
+
+    public function testRecentlyFailedVariantsAreNotQueuedAgainAndDoNotKeepThePagePending(): void
+    {
+        $this->renderRequest();
+        $queued = $this->queuedSoFar();
+        // The source turns into something no decoder recognizes before the worker runs.
+        file_put_contents($this->root.'/public/photo.png', 'not an image anymore');
+        foreach ($this->transport()->getSent() as $envelope) {
             $message = $envelope->getMessage();
             $this->assertInstanceOf(GenerateVariant::class, $message);
             try {
                 $this->generateVariantHandler()($message);
-                $this->fail('Generating a variant of a missing source must fail.');
+                $this->fail('Generating a variant of a broken source must fail.');
             } catch (UnrecoverableMessageHandlingException $e) {
-                $this->assertStringContainsString('missing.png', $e->getMessage());
+                $this->assertStringContainsString('not a readable image', $e->getMessage());
             }
         }
 
+        // The upload is fixed again — but its variants failed moments ago.
+        (new SymfonyFilesystem())->copy(__DIR__.'/../../Fixtures/test_800x800.png', $this->root.'/public/photo.png', true);
         // Past the dispatch throttle: only the fail markers may keep it from being queued.
         $pool = self::getContainer()->get(ProgressiveImageExtension::GENERATION_DISPATCH_LOG_POOL);
         $this->assertInstanceOf(CacheItemPoolInterface::class, $pool);
         $pool->clear();
 
-        $html = $this->renderRequest('/missing.png');
+        $this->renderRequest();
 
-        $this->assertSame(\count($sent), $this->queuedSoFar(), 'Recently failed variants must not be queued again.');
+        $this->assertSame($queued, $this->queuedSoFar(), 'Recently failed variants must not be queued again.');
+        $this->assertFalse($this->tracker()->hasPending(), 'A failed variant must not force the response to no-store.');
+    }
+
+    private function tracker(): PendingGenerationTracker
+    {
         $tracker = self::getContainer()->get('test.pending_generation_tracker');
         $this->assertInstanceOf(PendingGenerationTracker::class, $tracker);
-        $this->assertFalse($tracker->hasPending(), 'A failed variant must not force the response to no-store.');
-        $this->assertStringContainsString('/missing.png', $html);
+
+        return $tracker;
     }
 
     /**

@@ -15,6 +15,7 @@ namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Application\Handler;
 
 use PHPUnit\Framework\TestCase;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceExistence;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyGenerationDispatcher;
@@ -36,6 +37,7 @@ final class ResolveFilterUrlHandlerTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
     private FrozenClock $clock;
+    private FakeSourceExistence $sourceExistence;
     private PendingGenerationTracker $tracker;
     private SpyGenerationDispatcher $dispatcher;
     private VariantIdHasher $hasher;
@@ -45,6 +47,7 @@ final class ResolveFilterUrlHandlerTest extends TestCase
     {
         $this->storage = new InMemoryVariantStorage();
         $this->clock = new FrozenClock();
+        $this->sourceExistence = new FakeSourceExistence();
         $this->tracker = new PendingGenerationTracker();
         $this->dispatcher = new SpyGenerationDispatcher();
         $this->hasher = new VariantIdHasher('secret');
@@ -65,6 +68,7 @@ final class ResolveFilterUrlHandlerTest extends TestCase
             $this->dispatcher,
             new FakeOriginalUrlResolver(),
             new RecentGenerationFailures($this->storage, $this->clock),
+            $this->sourceExistence,
         );
     }
 
@@ -140,6 +144,32 @@ final class ResolveFilterUrlHandlerTest extends TestCase
         self::assertSame($this->storage->publicPath($variant->path()), $resolved->url);
     }
 
+    public function testMissingSourceServesTheOriginalWithoutDispatchingOrCountingAsPending(): void
+    {
+        $this->sourceExistence->markMissing('uploads/hero.jpg');
+        $handler = $this->makeHandler();
+
+        $resolved = $handler($this->makeQuery());
+
+        self::assertFalse($resolved->pending, 'a missing source must not force the response to no-store');
+        self::assertSame('/original/uploads/hero.jpg', $resolved->url);
+        self::assertCount(0, $this->dispatcher->dispatched(), 'a variant of a missing source can only fail');
+        self::assertTrue($this->tracker->hasUnavailable(), 'the fragment cache must not freeze the stand-in');
+    }
+
+    public function testVariantIsDispatchedOnceItsMissingSourceAppears(): void
+    {
+        $this->sourceExistence->markMissing('uploads/hero.jpg');
+        $handler = $this->makeHandler();
+        $handler($this->makeQuery());
+
+        $this->sourceExistence = new FakeSourceExistence();
+        $handler = $this->makeHandler();
+
+        self::assertTrue($handler($this->makeQuery())->pending);
+        self::assertCount(1, $this->dispatcher->dispatched());
+    }
+
     public function testRecentlyFailedVariantServesTheOriginalWithoutDispatchingOrCountingAsPending(): void
     {
         $query = $this->makeQuery();
@@ -152,7 +182,7 @@ final class ResolveFilterUrlHandlerTest extends TestCase
         self::assertSame('/original/uploads/hero.jpg', $resolved->url);
         self::assertCount(0, $this->dispatcher->dispatched());
         self::assertFalse($this->tracker->hasPending());
-        self::assertTrue($this->tracker->hasFailed(), 'the fragment cache must still not freeze the stand-in');
+        self::assertTrue($this->tracker->hasUnavailable(), 'the fragment cache must still not freeze the stand-in');
     }
 
     public function testVariantIsDispatchedAgainOnceItsFailMarkerExpired(): void

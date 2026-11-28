@@ -39,7 +39,7 @@ final class TransparentCacheExtension extends AbstractExtension
             return $content;
         }
 
-        if (true === $this->tracker?->hasPending() || true === $this->tracker?->hasFailed()) {
+        if (true === $this->tracker?->hasPending() || true === $this->tracker?->hasUnavailable()) {
             // A variant referenced by this fragment is still generating, or failed and will
             // be retried — caching it now would freeze the original-image stand-in into the
             // fragment cache long after the real image is ready.

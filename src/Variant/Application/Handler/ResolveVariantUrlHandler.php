@@ -17,6 +17,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\GenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\OriginalUrlResolver;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\PendingUrlBuilder;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Port\SourceExistence;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\UrlSigner;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\PendingFallbackStrategy;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolvedUrl;
@@ -39,6 +40,8 @@ final class ResolveVariantUrlHandler
 {
     /** @var array<string, ResolvedUrl> */
     private array $memo = [];
+    /** @var array<string, bool> */
+    private array $sourceExists = [];
 
     public function __construct(
         private readonly VariantSpecFactory $specFactory,
@@ -51,6 +54,7 @@ final class ResolveVariantUrlHandler
         private readonly UrlSigner $urlSigner,
         private readonly PendingFallbackStrategy $fallback,
         private readonly RecentGenerationFailures $recentFailures,
+        private readonly SourceExistence $sourceExistence,
     ) {
     }
 
@@ -61,6 +65,7 @@ final class ResolveVariantUrlHandler
     public function reset(): void
     {
         $this->memo = [];
+        $this->sourceExists = [];
     }
 
     public function __invoke(ResolveVariantUrl $query): ResolvedUrl
@@ -100,11 +105,11 @@ final class ResolveVariantUrlHandler
             return new ResolvedUrl($this->storage->publicPath($path), false);
         }
 
-        if ($this->recentFailures->has($path)) {
-            // Dispatching again would only fail again (a missing or broken source), and
-            // neither waiting for it nor forbidding the HTTP cache would help: serve the
-            // original until the fail marker expires and generation is retried.
-            $this->tracker->markFailed($variant->id);
+        if (!$this->sourceExists($variant) || $this->recentFailures->has($path)) {
+            // Dispatching would only fail (again), and neither waiting for the variant nor
+            // forbidding the HTTP cache would help: serve the original until the source
+            // appears or the fail marker expires.
+            $this->tracker->markUnavailable($variant->id);
 
             return new ResolvedUrl($this->originalUrlResolver->resolve($variant->source), false);
         }
@@ -135,5 +140,13 @@ final class ResolveVariantUrlHandler
         };
 
         return new ResolvedUrl($url, true);
+    }
+
+    /**
+     * Memoized per source: one page typically asks for several variants of each image.
+     */
+    private function sourceExists(Variant $variant): bool
+    {
+        return $this->sourceExists[$variant->source->value] ??= $this->sourceExistence->exists($variant->source);
     }
 }

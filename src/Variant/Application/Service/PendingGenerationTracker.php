@@ -28,7 +28,7 @@ final class PendingGenerationTracker
     /** @var array<string, true> */
     private array $pending = [];
     /** @var array<string, true> */
-    private array $failed = [];
+    private array $unavailable = [];
 
     public function markPending(VariantId $id): void
     {
@@ -41,23 +41,24 @@ final class PendingGenerationTracker
     }
 
     /**
-     * The render references a stand-in for a variant that recently failed to generate. Not
-     * pending (nothing is being generated, the HTTP response may be cached), but not final
-     * either: the generation is retried once its fail marker expires.
+     * The render references a stand-in for a variant that cannot be generated right now —
+     * its source is missing, or its generation failed recently. Not pending (nothing is
+     * being generated, the HTTP response may be cached), but not final either: the variant
+     * is generated once its source appears or its fail marker expires.
      */
-    public function markFailed(VariantId $id): void
+    public function markUnavailable(VariantId $id): void
     {
-        $this->failed[$id->value] = true;
+        $this->unavailable[$id->value] = true;
     }
 
-    public function hasFailed(): bool
+    public function hasUnavailable(): bool
     {
-        return [] !== $this->failed;
+        return [] !== $this->unavailable;
     }
 
     public function reset(): void
     {
         $this->pending = [];
-        $this->failed = [];
+        $this->unavailable = [];
     }
 }

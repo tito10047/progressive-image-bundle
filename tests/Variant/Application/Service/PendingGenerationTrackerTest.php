@@ -58,13 +58,13 @@ final class PendingGenerationTrackerTest extends TestCase
     public function testAFailedVariantIsTrackedSeparatelyFromPendingOnesAndReset(): void
     {
         $tracker = new PendingGenerationTracker();
-        $tracker->markFailed(new VariantId('abc'));
+        $tracker->markUnavailable(new VariantId('abc'));
 
-        self::assertTrue($tracker->hasFailed());
+        self::assertTrue($tracker->hasUnavailable());
         self::assertFalse($tracker->hasPending(), 'a failed variant must not force the response to no-store');
 
         $tracker->reset();
 
-        self::assertFalse($tracker->hasFailed());
+        self::assertFalse($tracker->hasUnavailable());
     }
 }

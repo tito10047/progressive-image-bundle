@@ -68,7 +68,12 @@ that's currently broken — this throttles repeated failures (e.g. a temporarily
 remote source) without needing a separate circuit breaker. While the marker is fresh, URL
 resolution does not dispatch the variant again either: it serves the original image and
 does not count the variant as pending, so the response is not forced to `no-store` (the
-fragment cache still skips such a render, as it is retried once the marker expires). A corrupted or empty marker file
+fragment cache still skips such a render, as it is retried once the marker expires).
+
+A source that no resolver can find never gets that far: URL resolution checks that the
+source exists before queueing any of its variants (`SourceExistence`, one cheap resolver
+lookup per source and request) and serves the original the same way until the file
+appears. Remote (http/https) sources are assumed to exist. A corrupted or empty marker file
 is treated as "no marker" rather than silently parsed as epoch `0`, so throttling can never
 get permanently stuck on.
 

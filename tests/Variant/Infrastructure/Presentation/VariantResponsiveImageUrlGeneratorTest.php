@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceExistence;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceReader;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeUrlSigner;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
@@ -44,6 +45,7 @@ final class VariantResponsiveImageUrlGeneratorTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
     private FrozenClock $clock;
+    private FakeSourceExistence $sourceExistence;
     private SpyGenerationDispatcher $dispatcher;
     private VariantIdHasher $hasher;
     private VariantSpecFactory $specFactory;
@@ -52,6 +54,7 @@ final class VariantResponsiveImageUrlGeneratorTest extends TestCase
     {
         $this->storage = new InMemoryVariantStorage();
         $this->clock = new FrozenClock();
+        $this->sourceExistence = new FakeSourceExistence();
         $this->dispatcher = new SpyGenerationDispatcher();
         $this->hasher = new VariantIdHasher('secret');
         $this->specFactory = new VariantSpecFactory(new FilterSetRegistry([], new FilterFactory()), new FilterFactory(), new AspectCropCalculator());
@@ -78,6 +81,7 @@ final class VariantResponsiveImageUrlGeneratorTest extends TestCase
             new FakeUrlSigner(),
             PendingFallbackStrategy::Original,
             new RecentGenerationFailures($this->storage, $this->clock),
+            $this->sourceExistence,
         );
 
         return new VariantResponsiveImageUrlGenerator(

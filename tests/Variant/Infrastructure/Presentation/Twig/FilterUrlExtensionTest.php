@@ -15,6 +15,7 @@ namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Infrastructure\Presenta
 
 use PHPUnit\Framework\TestCase;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceExistence;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyGenerationDispatcher;
@@ -37,6 +38,7 @@ final class FilterUrlExtensionTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
     private FrozenClock $clock;
+    private FakeSourceExistence $sourceExistence;
     private VariantIdHasher $hasher;
     private VariantSpecFactory $specFactory;
 
@@ -44,6 +46,7 @@ final class FilterUrlExtensionTest extends TestCase
     {
         $this->storage = new InMemoryVariantStorage();
         $this->clock = new FrozenClock();
+        $this->sourceExistence = new FakeSourceExistence();
         $this->hasher = new VariantIdHasher('secret');
         $this->specFactory = new VariantSpecFactory(
             new FilterSetRegistry(['thumb_small' => ['filters' => ['thumbnail' => ['size' => [100, 100], 'mode' => 'outbound']]]], new FilterFactory()),
@@ -62,6 +65,7 @@ final class FilterUrlExtensionTest extends TestCase
             new SpyGenerationDispatcher(),
             new FakeOriginalUrlResolver(),
             new RecentGenerationFailures($this->storage, $this->clock),
+            $this->sourceExistence,
         );
 
         return new FilterUrlExtension($handler);

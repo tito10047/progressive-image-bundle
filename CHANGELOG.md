@@ -62,10 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remembered in the new `progressive_image.generation_dispatch_log` pool
   (`generation.dispatch_log` to use another one).
 - Variants of a missing or undecodable source were queued again on every render, retried
-  three times by Messenger each, and kept the page on `no-store`. While a variant's fail
-  marker is fresh it is no longer dispatched; its URL resolves to the original without
-  counting as pending (the fragment cache still skips the render). Permanent failures
-  (`SourceNotFound`, `InvalidSourceImage`, invalid spec) are rethrown as
+  three times by Messenger each, and kept the page on `no-store`. Variants of a source no
+  resolver can find are no longer queued at all (checked through the new `SourceExistence`
+  port, memoized per source and request) until the source appears; a variant whose fail
+  marker is fresh is not queued until it expires. Either way its URL resolves to the
+  original without counting as pending (the fragment cache still skips the render).
+  Permanent failures (`SourceNotFound`, `InvalidSourceImage`, invalid spec) are rethrown as
   `UnrecoverableMessageHandlingException`.
 - The test suite's kernel imported the bundle's own `config/services.php` as application
   configuration, which overrode every argument the extension sets on `MetadataReader`

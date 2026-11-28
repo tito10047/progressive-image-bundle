@@ -16,6 +16,7 @@ namespace Tito10047\ProgressiveImageBundle\Variant\Application\Handler;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\GenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\OriginalUrlResolver;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Port\SourceExistence;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolvedUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolveFilterUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
@@ -41,6 +42,8 @@ final class ResolveFilterUrlHandler
 {
     /** @var array<string, ResolvedUrl> */
     private array $memo = [];
+    /** @var array<string, bool> */
+    private array $sourceExists = [];
 
     public function __construct(
         private readonly VariantSpecFactory $specFactory,
@@ -50,6 +53,7 @@ final class ResolveFilterUrlHandler
         private readonly GenerationDispatcher $dispatcher,
         private readonly OriginalUrlResolver $originalUrlResolver,
         private readonly RecentGenerationFailures $recentFailures,
+        private readonly SourceExistence $sourceExistence,
     ) {
     }
 
@@ -60,6 +64,7 @@ final class ResolveFilterUrlHandler
     public function reset(): void
     {
         $this->memo = [];
+        $this->sourceExists = [];
     }
 
     public function __invoke(ResolveFilterUrl $query): ResolvedUrl
@@ -89,9 +94,9 @@ final class ResolveFilterUrlHandler
             return new ResolvedUrl($this->storage->publicPath($path), false);
         }
 
-        if ($this->recentFailures->has($path)) {
-            // See ResolveVariantUrlHandler: retried once the fail marker expires.
-            $this->tracker->markFailed($variant->id);
+        if (!$this->sourceExists($variant) || $this->recentFailures->has($path)) {
+            // See ResolveVariantUrlHandler.
+            $this->tracker->markUnavailable($variant->id);
 
             return new ResolvedUrl($this->originalUrlResolver->resolve($variant->source), false);
         }
@@ -105,5 +110,13 @@ final class ResolveFilterUrlHandler
         $this->tracker->markPending($variant->id);
 
         return new ResolvedUrl($this->originalUrlResolver->resolve($variant->source), true);
+    }
+
+    /**
+     * Memoized per source: one page typically asks for several variants of each image.
+     */
+    private function sourceExists(Variant $variant): bool
+    {
+        return $this->sourceExists[$variant->source->value] ??= $this->sourceExistence->exists($variant->source);
     }
 }

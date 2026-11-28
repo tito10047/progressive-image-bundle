@@ -63,6 +63,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Port\DomainEventBus;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\GenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\OriginalUrlResolver;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\PendingUrlBuilder;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Port\SourceExistence;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\UrlSigner;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\PendingFallbackStrategy;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterFactory;
@@ -97,6 +98,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Presentation\UrlGene
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source\ChainSourceReader;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source\HttpSourceReader;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source\ResolverChainSourceReader;
+use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source\ResolverSourceExistence;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Symfony\DefaultOriginalUrlResolver;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Symfony\SymfonyDomainEventBus;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Symfony\SymfonyUriSigner;
@@ -551,6 +553,10 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$clock', new Reference(Clock::class))
             ->setArgument('$failMarkerTtlSeconds', $configs['variant_store']['fail_marker_ttl'] ?? 300);
 
+        $container->register(ResolverSourceExistence::class)
+            ->setArgument('$resolver', new Reference('progressive_image.resolver.default'));
+        $container->setAlias(SourceExistence::class, ResolverSourceExistence::class);
+
         $container->register(RecentGenerationFailures::class)
             ->setArgument('$storage', new Reference(VariantStorage::class))
             ->setArgument('$clock', new Reference(Clock::class))
@@ -567,6 +573,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$urlSigner', new Reference(UrlSigner::class))
             ->setArgument('$fallback', $fallback)
             ->setArgument('$recentFailures', new Reference(RecentGenerationFailures::class))
+            ->setArgument('$sourceExistence', new Reference(SourceExistence::class))
             ->addTag('kernel.reset', ['method' => 'reset'])
             ->setPublic(true);
 
@@ -578,6 +585,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$dispatcher', new Reference(GenerationDispatcher::class))
             ->setArgument('$originalUrlResolver', new Reference(OriginalUrlResolver::class))
             ->setArgument('$recentFailures', new Reference(RecentGenerationFailures::class))
+            ->setArgument('$sourceExistence', new Reference(SourceExistence::class))
             ->addTag('kernel.reset', ['method' => 'reset'])
             ->setPublic(true);
 

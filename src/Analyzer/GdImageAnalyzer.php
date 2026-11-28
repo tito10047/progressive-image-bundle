@@ -18,6 +18,22 @@ use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
 
 final class GdImageAnalyzer implements ImageAnalyzerInterface
 {
+    /**
+     * Longest side of the pixel grid the Blurhash is computed over. A 4x3-component hash
+     * only captures very low frequencies, so sampling more pixels just multiplies the
+     * encoder's cost (it is O(pixels x components)) without changing the placeholder.
+     */
+    private const SAMPLE_SIZE = 32;
+
+    /**
+     * Longest side of the cheap intermediate downscale. imagecopyresampled() visits every
+     * source pixel, which dominates the analysis of large photos (~100 ms for a 6000 px
+     * JPEG, more than decoding it); a nearest-neighbour pass down to this size first
+     * bounds that work, while the final area-averaged resample still averages 8x8
+     * samples per output pixel, so the placeholder stays alias-free.
+     */
+    private const PRESCALE_SIZE = 256;
+
     public function __construct(
         private readonly int $componentsX = 4,
         private readonly int $componentsY = 3,
@@ -51,20 +67,18 @@ final class GdImageAnalyzer implements ImageAnalyzerInterface
         $width = imagesx($image);
         $height = imagesy($image);
 
-        [$targetWidth, $targetHeight] = self::calculateTargetDimensions($width, $height);
-
-        $resizedImage = imagecreatetruecolor($targetWidth, $targetHeight);
-        // Preserve the alpha channel through the resample step instead of
-        // compositing transparent areas onto an opaque black canvas.
-        imagealphablending($resizedImage, false);
-        imagesavealpha($resizedImage, true);
-        imagecopyresampled($resizedImage, $image, 0, 0, 0, 0, $targetWidth, $targetHeight, $width, $height);
+        [$targetWidth, $targetHeight] = self::calculateTargetDimensions($width, $height, self::SAMPLE_SIZE);
+        $resizedImage = self::downscale(self::prescale($image, $width, $height), $targetWidth, $targetHeight);
 
         $pixels = [];
         for ($y = 0; $y < $targetHeight; ++$y) {
             $row = [];
             for ($x = 0; $x < $targetWidth; ++$x) {
-                $row[] = self::blendAlpha(imagecolorat($resizedImage, $x, $y));
+                $rgba = imagecolorat($resizedImage, $x, $y);
+                if (false === $rgba) {
+                    throw new ImageProcessingException(sprintf('GD could not read pixel %d,%d of the %dx%d sample for path: %s', $x, $y, $targetWidth, $targetHeight, $path));
+                }
+                $row[] = self::blendAlpha($rgba);
             }
             $pixels[] = $row;
         }
@@ -79,19 +93,70 @@ final class GdImageAnalyzer implements ImageAnalyzerInterface
     }
 
     /**
-     * @return array{0: int, 1: int}
+     * Cheaply shrinks a large image to at most PRESCALE_SIZE on its longest side; smaller
+     * images are returned untouched.
      */
-    private static function calculateTargetDimensions(int $width, int $height): array
+    private static function prescale(\GdImage $image, int $width, int $height): \GdImage
+    {
+        if (max($width, $height) <= self::PRESCALE_SIZE) {
+            return $image;
+        }
+
+        // imagescale() on a palette image (GIF, 8-bit PNG) would resample palette indexes
+        // rather than colors; promoting it first also turns its transparent index into a
+        // real alpha channel.
+        if (!imageistruecolor($image)) {
+            imagepalettetotruecolor($image);
+        }
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+
+        [$prescaledWidth, $prescaledHeight] = self::calculateTargetDimensions($width, $height, self::PRESCALE_SIZE);
+        // Nearest-neighbour on purpose: GD's IMG_BILINEAR_FIXED both darkens colors through
+        // its fixed-point rounding and drops the alpha of pixels matching a transparent
+        // color, while the averaging that matters already happens in downscale().
+        $prescaled = imagescale($image, $prescaledWidth, $prescaledHeight, IMG_NEAREST_NEIGHBOUR);
+        if (false === $prescaled) {
+            throw new ImageProcessingException(sprintf('GD could not downscale a %dx%d image to %dx%d.', $width, $height, $prescaledWidth, $prescaledHeight));
+        }
+
+        return $prescaled;
+    }
+
+    /**
+     * @param int<1, max> $targetWidth
+     * @param int<1, max> $targetHeight
+     */
+    private static function downscale(\GdImage $image, int $targetWidth, int $targetHeight): \GdImage
+    {
+        $resized = imagecreatetruecolor($targetWidth, $targetHeight);
+        // Preserve the alpha channel through the resample step instead of
+        // compositing transparent areas onto an opaque black canvas.
+        imagealphablending($resized, false);
+        imagesavealpha($resized, true);
+        imagecopyresampled($resized, $image, 0, 0, 0, 0, $targetWidth, $targetHeight, imagesx($image), imagesy($image));
+
+        return $resized;
+    }
+
+    /**
+     * Fits $width x $height into a $longestSide square, preserving the aspect ratio.
+     *
+     * @param int<1, max> $longestSide
+     *
+     * @return array{0: int<1, max>, 1: int<1, max>}
+     */
+    private static function calculateTargetDimensions(int $width, int $height, int $longestSide): array
     {
         if ($width < 1 || $height < 1) {
             throw new ImageProcessingException(sprintf('Cannot compute thumbnail dimensions for a degenerate image (width=%d, height=%d).', $width, $height));
         }
 
         if ($width > $height) {
-            return [64, (int) round($height * (64 / $width))];
+            return [$longestSide, max(1, (int) round($height * ($longestSide / $width)))];
         }
 
-        return [(int) round($width * (64 / $height)), 64];
+        return [max(1, (int) round($width * ($longestSide / $height))), $longestSide];
     }
 
     /**

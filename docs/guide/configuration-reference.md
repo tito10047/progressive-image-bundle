@@ -45,9 +45,9 @@ progressive_image:
     loader: null # string|null, default: null — service id; falls back to progressive_image.filesystem.loader
     cache: null # string|null, default: null — service id for the *metadata* cache (dimensions/Blurhash); falls back to cache.app
     image_cache_service: cache.app # string — service id used when image_cache_enabled: true; must resolve to a TagAwareCacheInterface (checked at compile time)
-    hash_resolution:
-        width: 10 # int, default: 10 — Blurhash sample grid width
-        height: 8 # int, default: 8 — Blurhash sample grid height
+    hash_resolution: # deprecated since 2.0, removed in 3.0 — it was never read by any analyzer
+        width: 10
+        height: 8
     fallback_image: null # string|null, default: null — path used when metadata resolution fails entirely
     image_cache_enabled: false # bool, default: false — fragment-caches the rendered <twig:pgi:Image> HTML, see Caching
     ttl: null # int|null, default: null — TTL (seconds) for both the metadata cache and the fragment cache

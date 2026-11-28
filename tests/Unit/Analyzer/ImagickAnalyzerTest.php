@@ -80,4 +80,36 @@ class ImagickAnalyzerTest extends TestCase
         $method = new \ReflectionMethod(ImagickAnalyzer::class, 'assertValidDimensions');
         $method->invoke(null, 10, 0);
     }
+
+    public function testAnalyzeReportsOriginalJpegDimensionsDespiteReducedDecoding(): void
+    {
+        $image = imagecreatetruecolor(4000, 2500);
+        imagefilledrectangle($image, 0, 0, 1999, 2499, (int) imagecolorallocate($image, 200, 30, 30));
+        ob_start();
+        imagejpeg($image, null, 85);
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, (string) ob_get_clean());
+        rewind($stream);
+        $loader = $this->createStub(LoaderInterface::class);
+        $loader->method('load')->willReturn($stream);
+
+        $metadata = (new ImagickAnalyzer())->analyze($loader, 'large.jpg');
+        fclose($stream);
+
+        $this->assertSame([4000, 2500], [$metadata->width, $metadata->height]);
+        // The left half is red: the decoded placeholder must still show it there.
+        $pixel = \kornrunner\Blurhash\Blurhash::decode($metadata->originalHash, 8, 5)[2][0];
+        $this->assertGreaterThan($pixel[1] + 100, $pixel[0]);
+    }
+
+    public function testAnalyzeReportsExactDimensionsOfKnownJpeg(): void
+    {
+        $path = 'tests/Fixtures/otuzovanie_prve.jpeg';
+        $loader = $this->createStub(LoaderInterface::class);
+        $loader->method('load')->willReturnCallback(static fn () => fopen($path, 'rb'));
+
+        $metadata = (new ImagickAnalyzer())->analyze($loader, $path);
+
+        $this->assertSame([976, 1734], [$metadata->width, $metadata->height]);
+    }
 }

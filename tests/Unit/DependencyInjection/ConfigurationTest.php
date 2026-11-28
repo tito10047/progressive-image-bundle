@@ -11,12 +11,23 @@
 
 namespace Tito10047\ProgressiveImageBundle\Tests\Unit\DependencyInjection;
 
+use PHPUnit\Framework\Attributes\IgnoreDeprecations;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Processor;
 use Tito10047\ProgressiveImageBundle\DependencyInjection\Configuration;
 
 class ConfigurationTest extends TestCase
 {
+    #[IgnoreDeprecations]
+    public function testHashResolutionIsDeprecatedBecauseNoAnalyzerEverReadIt(): void
+    {
+        $this->expectUserDeprecationMessageMatches('/"hash_resolution".*never read by any analyzer/');
+
+        (new Processor())->processConfiguration(new Configuration(), [
+            'progressive_image' => ['hash_resolution' => ['width' => 4, 'height' => 3]],
+        ]);
+    }
+
     public function testDefaultConfig(): void
     {
         $processor = new Processor();

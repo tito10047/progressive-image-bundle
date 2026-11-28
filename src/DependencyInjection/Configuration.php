@@ -65,6 +65,7 @@ final class Configuration implements ConfigurationInterface
                 ->scalarNode('cache')->defaultNull()->end()
                 ->scalarNode('image_cache_service')->defaultValue('cache.app')->end()
                 ->arrayNode('hash_resolution')
+                    ->setDeprecated('tito10047/progressive-image-bundle', '2.0', 'The "%node%" option at "%path%" is deprecated and will be removed in 3.0: it was never read by any analyzer. The Blurhash is always encoded with 4x3 components over a 32 px sample.')
                     ->addDefaultsIfNotSet()
                     ->children()
                         ->integerNode('width')->defaultValue(10)->end()

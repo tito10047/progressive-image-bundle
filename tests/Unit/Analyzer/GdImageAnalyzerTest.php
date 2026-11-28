@@ -69,7 +69,7 @@ class GdImageAnalyzerTest extends TestCase
         $this->expectException(ImageProcessingException::class);
 
         $method = new \ReflectionMethod(GdImageAnalyzer::class, 'calculateTargetDimensions');
-        $method->invoke(null, 100, 0);
+        $method->invoke(null, 100, 0, 32);
     }
 
     public function testCalculateTargetDimensionsThrowsForZeroWidth(): void
@@ -77,27 +77,37 @@ class GdImageAnalyzerTest extends TestCase
         $this->expectException(ImageProcessingException::class);
 
         $method = new \ReflectionMethod(GdImageAnalyzer::class, 'calculateTargetDimensions');
-        $method->invoke(null, 0, 100);
+        $method->invoke(null, 0, 100, 32);
     }
 
     public function testCalculateTargetDimensionsPreservesAspectRatioForWideImage(): void
     {
         $method = new \ReflectionMethod(GdImageAnalyzer::class, 'calculateTargetDimensions');
 
-        [$width, $height] = $method->invoke(null, 200, 100);
+        [$width, $height] = $method->invoke(null, 200, 100, 32);
 
-        $this->assertSame(64, $width);
-        $this->assertSame(32, $height);
+        $this->assertSame(32, $width);
+        $this->assertSame(16, $height);
     }
 
     public function testCalculateTargetDimensionsPreservesAspectRatioForTallImage(): void
     {
         $method = new \ReflectionMethod(GdImageAnalyzer::class, 'calculateTargetDimensions');
 
-        [$width, $height] = $method->invoke(null, 100, 200);
+        [$width, $height] = $method->invoke(null, 100, 200, 32);
+
+        $this->assertSame(16, $width);
+        $this->assertSame(32, $height);
+    }
+
+    public function testCalculateTargetDimensionsNeverCollapsesTheShortSideToZero(): void
+    {
+        $method = new \ReflectionMethod(GdImageAnalyzer::class, 'calculateTargetDimensions');
+
+        [$width, $height] = $method->invoke(null, 6000, 10, 32);
 
         $this->assertSame(32, $width);
-        $this->assertSame(64, $height);
+        $this->assertSame(1, $height);
     }
 
     public function testBlendAlphaLeavesOpaquePixelUnchanged(): void
@@ -158,6 +168,101 @@ class GdImageAnalyzerTest extends TestCase
         $this->assertGreaterThan(200, $pixel[0]);
         $this->assertGreaterThan(200, $pixel[1]);
         $this->assertGreaterThan(200, $pixel[2]);
+    }
+
+    public function testAnalyzeReturnsExactDimensionsAndStableHashForKnownImage(): void
+    {
+        $path = 'tests/Fixtures/otuzovanie_prve.jpeg';
+
+        $first = (new GdImageAnalyzer())->analyze(self::loaderFor($path), $path);
+        $second = (new GdImageAnalyzer())->analyze(self::loaderFor($path), $path);
+
+        $this->assertSame([976, 1734], [$first->width, $first->height]);
+        $this->assertSame('LITSUA~qof~q-;ofj[j[j[fQayj[', $first->originalHash);
+        $this->assertSame($first->originalHash, $second->originalHash);
+    }
+
+    public function testAnalyzeOfLargePhotoIsDominatedByDecodingNotResampling(): void
+    {
+        $data = self::largeJpeg(6000, 3400);
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $data);
+        rewind($stream);
+        $loader = $this->createStub(LoaderInterface::class);
+        $loader->method('load')->willReturn($stream);
+
+        $decodeStart = hrtime(true);
+        imagecreatefromstring($data);
+        $decodeNs = hrtime(true) - $decodeStart;
+
+        $analyzeStart = hrtime(true);
+        $metadata = (new GdImageAnalyzer())->analyze($loader, 'large.jpg');
+        $analyzeNs = hrtime(true) - $analyzeStart;
+        fclose($stream);
+
+        $this->assertSame([6000, 3400], [$metadata->width, $metadata->height]);
+        // Measured against this machine's own decode time so the bound holds on slow CI
+        // runners too. Resampling straight from full resolution cost 2-3x the decode on
+        // its own; the bounded pipeline adds only a few milliseconds on top of it.
+        $this->assertLessThan(
+            2 * $decodeNs + 50_000_000,
+            $analyzeNs,
+            sprintf('analyze() took %.1f ms for a decode of %.1f ms.', $analyzeNs / 1e6, $decodeNs / 1e6),
+        );
+    }
+
+    public function testAnalyzeKeepsTransparencyOfLargePaletteImage(): void
+    {
+        $src = imagecreate(600, 400);
+        $transparent = imagecolorallocate($src, 0, 0, 0);
+        imagecolortransparent($src, $transparent);
+        imagefill($src, 0, 0, $transparent);
+        ob_start();
+        imagegif($src);
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, (string) ob_get_clean());
+        rewind($stream);
+        $loader = $this->createStub(LoaderInterface::class);
+        $loader->method('load')->willReturn($stream);
+
+        $metadata = (new GdImageAnalyzer())->analyze($loader, 'transparent.gif');
+        fclose($stream);
+
+        $this->assertSame([600, 400], [$metadata->width, $metadata->height]);
+        // The transparent palette entry is black: it must blend to white, not leak through.
+        $pixel = \kornrunner\Blurhash\Blurhash::decode($metadata->originalHash, 4, 4)[0][0];
+        $this->assertGreaterThan(200, min($pixel));
+    }
+
+    private static function loaderFor(string $path): LoaderInterface
+    {
+        return new class($path) implements LoaderInterface {
+            public function __construct(private readonly string $path)
+            {
+            }
+
+            public function load(string $path)
+            {
+                $stream = fopen($this->path, 'rb');
+                \assert(false !== $stream);
+
+                return $stream;
+            }
+        };
+    }
+
+    private static function largeJpeg(int $width, int $height): string
+    {
+        $image = imagecreatetruecolor($width, $height);
+        mt_srand(42);
+        for ($i = 0; $i < 200; ++$i) {
+            $color = imagecolorallocate($image, mt_rand(0, 255), mt_rand(0, 255), mt_rand(0, 255));
+            imagefilledellipse($image, mt_rand(0, $width), mt_rand(0, $height), mt_rand(50, 1500), mt_rand(50, 1500), $color);
+        }
+        ob_start();
+        imagejpeg($image, null, 85);
+
+        return (string) ob_get_clean();
     }
 
     private static function gdColorAt(int $r, int $g, int $b, int $alpha): int

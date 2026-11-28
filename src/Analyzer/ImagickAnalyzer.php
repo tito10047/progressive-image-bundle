@@ -18,6 +18,18 @@ use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
 
 final class ImagickAnalyzer implements ImageAnalyzerInterface
 {
+    /**
+     * Longest side of the pixel grid the Blurhash is computed over — see GdImageAnalyzer.
+     */
+    private const SAMPLE_SIZE = 32;
+
+    /**
+     * Lower bound for libjpeg's DCT scaling ("jpeg:size"): JPEGs are decoded directly at
+     * the smallest 1/2, 1/4 or 1/8 scale that still covers this size, instead of
+     * materialising every pixel of a multi-megapixel photo only to throw them away.
+     */
+    private const JPEG_DECODE_HINT = 4 * self::SAMPLE_SIZE;
+
     public function __construct(
         private readonly int $componentsX = 4,
         private readonly int $componentsY = 3,
@@ -29,11 +41,23 @@ final class ImagickAnalyzer implements ImageAnalyzerInterface
         $image = new \Imagick();
 
         try {
-            // 3. Loading directly from handle
-            $image->readImageFile($loader->load($path));
-            $orgWidth = $image->getImageWidth();
-            $orgHeight = $image->getImageHeight();
-            $image->thumbnailImage(64, 64, true);
+            $data = stream_get_contents($loader->load($path));
+            if (false === $data) {
+                throw new ImageProcessingException('Failed to load data from loader for path: '.$path);
+            }
+
+            // With the decode hint applied Imagick only ever sees the reduced image, so the
+            // original dimensions have to come from the JPEG header instead.
+            $header = getimagesizefromstring($data);
+            $isJpeg = false !== $header && IMAGETYPE_JPEG === $header[2];
+            if ($isJpeg) {
+                $image->setOption('jpeg:size', sprintf('%1$dx%1$d', self::JPEG_DECODE_HINT));
+            }
+
+            $image->readImageBlob($data);
+            $orgWidth = $isJpeg ? $header[0] : $image->getImageWidth();
+            $orgHeight = $isJpeg ? $header[1] : $image->getImageHeight();
+            $image->thumbnailImage(self::SAMPLE_SIZE, self::SAMPLE_SIZE, true);
             $width = $image->getImageWidth();
             $height = $image->getImageHeight();
 

@@ -9,12 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Blurhash analysis no longer scales with the source resolution. `GdImageAnalyzer`
+  shrinks large images with a cheap nearest-neighbour pass to 256 px before the
+  area-averaged resample, and `ImagickAnalyzer` lets libjpeg decode JPEGs directly at a
+  reduced DCT scale (`jpeg:size`). Both encode the hash over a 32 px sample instead of
+  64 px. A 6000x3400 JPEG now takes ~50 ms with GD (was ~170 ms) and ~11 ms with Imagick
+  (was ~150 ms). Hashes differ slightly from those of earlier versions (mean
+  difference of the decoded placeholder ~1-2 %); dimensions are unchanged.
+
 - `symfony/ux-twig-component` is now `^2.31|^3.0`. It was pinned to `^2.31`, so
   installing this bundle held the whole application on Symfony UX 2 — including
   `ux-live-component`, which is what a UI built on Live Components runs on. No
   source change was needed: the full suite passes unmodified against both
   ux-twig-component 2.36 and 3.5, the constraint was simply narrower than the
   code.
+
+### Deprecated
+
+- `hash_resolution`: no analyzer has ever read it. It now triggers a deprecation when
+  set and will be removed in 3.0.
+
+### Fixed
+
+- `GdImageAnalyzer` no longer fails on extreme aspect ratios (e.g. a 6000x10 strip),
+  whose short side used to round down to a zero-pixel sample.
 
 ### Added
 

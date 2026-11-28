@@ -15,12 +15,14 @@ namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Infrastructure\Presenta
 
 use PHPUnit\Framework\TestCase;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyGenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Handler\ResolveFilterUrlHandler;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterSetRegistry;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\GeneratedImage;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\OutputFormat;
@@ -34,12 +36,14 @@ use Twig\TwigFunction;
 final class FilterUrlExtensionTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
+    private FrozenClock $clock;
     private VariantIdHasher $hasher;
     private VariantSpecFactory $specFactory;
 
     protected function setUp(): void
     {
         $this->storage = new InMemoryVariantStorage();
+        $this->clock = new FrozenClock();
         $this->hasher = new VariantIdHasher('secret');
         $this->specFactory = new VariantSpecFactory(
             new FilterSetRegistry(['thumb_small' => ['filters' => ['thumbnail' => ['size' => [100, 100], 'mode' => 'outbound']]]], new FilterFactory()),
@@ -57,6 +61,7 @@ final class FilterUrlExtensionTest extends TestCase
             new PendingGenerationTracker(),
             new SpyGenerationDispatcher(),
             new FakeOriginalUrlResolver(),
+            new RecentGenerationFailures($this->storage, $this->clock),
         );
 
         return new FilterUrlExtension($handler);

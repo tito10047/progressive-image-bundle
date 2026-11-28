@@ -147,6 +147,8 @@ progressive_image:
         transport: async_images # string, default: async_images — Messenger transport name, only used when strategy: async (the bundle wires framework.messenger.routing for you)
         fallback_while_pending: original # original | wait, default: original — what URL to serve while a variant is still generating
         lock_store: null # string|null (Symfony Lock DSN), default: null — falls back to a FlockStore in %kernel.cache_dir%/pgi-locks
+        pending_ttl: 300 # int (seconds), default: 300 — strategy: async only; a queued variant is not queued again for this long while it hasn't appeared in the store
+        dispatch_log: null # string|null, default: null — PSR-6 pool remembering queued variants; falls back to the progressive_image.generation_dispatch_log pool
 ```
 
 ## Formats & quality

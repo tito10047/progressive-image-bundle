@@ -39,10 +39,10 @@ final class TransparentCacheExtension extends AbstractExtension
             return $content;
         }
 
-        if (true === $this->tracker?->hasPending()) {
-            // A variant referenced by this fragment is still generating — caching it now
-            // would freeze the pending state (original-image fallback, no-store headers)
-            // into the fragment cache long after the real image is ready.
+        if (true === $this->tracker?->hasPending() || true === $this->tracker?->hasFailed()) {
+            // A variant referenced by this fragment is still generating, or failed and will
+            // be retried — caching it now would freeze the original-image stand-in into the
+            // fragment cache long after the real image is ready.
             return $content;
         }
 

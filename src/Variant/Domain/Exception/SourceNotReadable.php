@@ -13,6 +13,11 @@ declare(strict_types=1);
 
 namespace Tito10047\ProgressiveImageBundle\Variant\Domain\Exception;
 
-final class SourceNotReadable extends VariantDomainException
+/**
+ * The source of a variant could not be read. Its subclasses are the failures that do not
+ * go away by trying again (SourceNotFound, InvalidSourceImage); a plain SourceNotReadable
+ * may well be transient (a timeout, an HTTP 5xx).
+ */
+class SourceNotReadable extends VariantDomainException
 {
 }

@@ -16,7 +16,8 @@ namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Infrastructure\Source;
 use PHPUnit\Framework\TestCase;
 use Tito10047\ProgressiveImageBundle\Loader\FileSystemLoader;
 use Tito10047\ProgressiveImageBundle\Resolver\FileSystemResolver;
-use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotReadable;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\InvalidSourceImage;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotFound;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\SourcePath;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source\ResolverChainSourceReader;
 
@@ -59,16 +60,16 @@ final class ResolverChainSourceReaderTest extends TestCase
         self::assertNotFalse(stream_get_contents($image->stream));
     }
 
-    public function testThrowsSourceNotReadableWhenPathCannotBeResolved(): void
+    public function testThrowsSourceNotFoundWhenPathCannotBeResolved(): void
     {
-        $this->expectException(SourceNotReadable::class);
+        $this->expectException(SourceNotFound::class);
 
         $this->makeReader()->read(new SourcePath('missing.png'));
     }
 
-    public function testThrowsSourceNotReadableWhenFileIsNotAnImage(): void
+    public function testThrowsInvalidSourceImageWhenFileIsNotAnImage(): void
     {
-        $this->expectException(SourceNotReadable::class);
+        $this->expectException(InvalidSourceImage::class);
 
         $this->makeReader()->read(new SourcePath('not-an-image.txt'));
     }

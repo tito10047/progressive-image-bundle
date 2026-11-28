@@ -16,6 +16,7 @@ use League\Flysystem\Local\LocalFilesystemAdapter;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Contracts\Service\ResetInterface;
 use Tito10047\ProgressiveImageBundle\Service\ResponsiveAttributeGenerator;
 use Tito10047\ProgressiveImageBundle\Tests\Fixtures\FakeDimensionsEchoingUrlGenerator;
 use Tito10047\ProgressiveImageBundle\Tests\Integration\PGITestCase;
@@ -186,11 +187,11 @@ class ProgressiveImageExtensionWiringTest extends PGITestCase
         self::assertCount(1, $transport->getSent(), 'GenerateVariant must be routed to the configured transport, not handled synchronously in-process');
     }
 
-    public function testMessengerGenerationDispatcherIsNotSharedSinceItDedupsPerRequestOnly(): void
+    public function testMessengerGenerationDispatcherForgetsItsPerRequestStateOnReset(): void
     {
-        // Docblock/design requirement (same as ResolveVariantUrlHandler): $dispatchedThisRequest
-        // must not persist across requests on a persistent worker (Swoole/RoadRunner/FrankenPHP),
-        // which is only true if the service is request-scoped (setShared(false)).
+        // $dispatchedThisRequest must not persist across requests on a persistent worker
+        // (Swoole/RoadRunner/FrankenPHP). Non-shared would not achieve that — its consumers
+        // are shared — so it is reset on kernel.reset like the URL resolvers.
         self::bootKernel([
             'progressive_image' => [
                 'resolvers' => [
@@ -214,10 +215,15 @@ class ProgressiveImageExtensionWiringTest extends PGITestCase
                 ->setPublic(true);
         });
 
-        $container = self::getContainer();
-        $first = $container->get(MessengerGenerationDispatcher::class);
-        $second = $container->get(MessengerGenerationDispatcher::class);
+        $dispatcher = self::getContainer()->get(MessengerGenerationDispatcher::class);
+        $this->assertInstanceOf(MessengerGenerationDispatcher::class, $dispatcher);
+        $dispatchedThisRequest = new \ReflectionProperty(MessengerGenerationDispatcher::class, 'dispatchedThisRequest');
+        $dispatchedThisRequest->setValue($dispatcher, ['some-variant' => true]);
 
-        $this->assertNotSame($first, $second);
+        $resetter = self::getContainer()->get('services_resetter');
+        $this->assertInstanceOf(ResetInterface::class, $resetter);
+        $resetter->reset();
+
+        $this->assertSame([], $dispatchedThisRequest->getValue($dispatcher));
     }
 }

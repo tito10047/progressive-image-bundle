@@ -22,6 +22,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Query\PendingFallbackSt
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolvedUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolveVariantUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Variant;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\VariantStorage;
@@ -49,6 +50,7 @@ final class ResolveVariantUrlHandler
         private readonly ?PendingUrlBuilder $pendingUrlBuilder,
         private readonly UrlSigner $urlSigner,
         private readonly PendingFallbackStrategy $fallback,
+        private readonly RecentGenerationFailures $recentFailures,
     ) {
     }
 
@@ -96,6 +98,15 @@ final class ResolveVariantUrlHandler
 
         if ($this->storage->exists($path)) {
             return new ResolvedUrl($this->storage->publicPath($path), false);
+        }
+
+        if ($this->recentFailures->has($path)) {
+            // Dispatching again would only fail again (a missing or broken source), and
+            // neither waiting for it nor forbidding the HTTP cache would help: serve the
+            // original until the fail marker expires and generation is retried.
+            $this->tracker->markFailed($variant->id);
+
+            return new ResolvedUrl($this->originalUrlResolver->resolve($variant->source), false);
         }
 
         $this->dispatcher->dispatch(new GenerateVariant($variant->source, $variant->spec));

@@ -15,6 +15,8 @@ namespace Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source;
 
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\InvalidSourceImage;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotFound;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotReadable;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Dimensions;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\SourceImage;
@@ -52,6 +54,9 @@ final readonly class HttpSourceReader implements SourceReader
             ]);
 
             $status = $response->getStatusCode();
+            if (404 === $status || 410 === $status) {
+                throw new SourceNotFound(sprintf('Source "%s" responded with HTTP %d.', $path->value, $status));
+            }
             if ($status < 200 || $status >= 300) {
                 throw new SourceNotReadable(sprintf('Source "%s" responded with HTTP %d.', $path->value, $status));
             }
@@ -63,7 +68,7 @@ final readonly class HttpSourceReader implements SourceReader
 
         $info = @getimagesizefromstring($content);
         if (false === $info) {
-            throw new SourceNotReadable(sprintf('Source "%s" is not a readable image.', $path->value));
+            throw new InvalidSourceImage(sprintf('Source "%s" is not a readable image.', $path->value));
         }
 
         $stream = fopen('php://temp', 'r+b');

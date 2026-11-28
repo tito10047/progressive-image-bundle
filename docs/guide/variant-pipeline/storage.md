@@ -65,7 +65,10 @@ containing a Unix timestamp instead of the image itself. While that marker is "f
 (younger than `variant_store.fail_marker_ttl` seconds, default 300), further generation
 attempts for the same `VariantPath` short-circuit immediately instead of retrying a source
 that's currently broken — this throttles repeated failures (e.g. a temporarily-unreachable
-remote source) without needing a separate circuit breaker. A corrupted or empty marker file
+remote source) without needing a separate circuit breaker. While the marker is fresh, URL
+resolution does not dispatch the variant again either: it serves the original image and
+does not count the variant as pending, so the response is not forced to `no-store` (the
+fragment cache still skips such a render, as it is retried once the marker expires). A corrupted or empty marker file
 is treated as "no marker" rather than silently parsed as epoch `0`, so throttling can never
 get permanently stuck on.
 

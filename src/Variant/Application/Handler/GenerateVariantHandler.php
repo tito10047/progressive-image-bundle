@@ -15,8 +15,8 @@ namespace Tito10047\ProgressiveImageBundle\Variant\Application\Handler;
 
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Port\DomainEventBus;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Variant;
-use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\VariantPath;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\Clock;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\GenerationLock;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\ImageManipulator;
@@ -31,6 +31,8 @@ use Tito10047\ProgressiveImageBundle\Variant\Domain\Service\VariantIdHasher;
  */
 final readonly class GenerateVariantHandler
 {
+    private RecentGenerationFailures $recentFailures;
+
     /**
      * @param iterable<PostProcessor> $postProcessors
      */
@@ -43,8 +45,9 @@ final readonly class GenerateVariantHandler
         private iterable $postProcessors,
         private DomainEventBus $eventBus,
         private Clock $clock,
-        private int $failMarkerTtlSeconds = 300,
+        int $failMarkerTtlSeconds = 300,
     ) {
+        $this->recentFailures = new RecentGenerationFailures($storage, $clock, $failMarkerTtlSeconds);
     }
 
     public function __invoke(GenerateVariant $command): void
@@ -62,7 +65,7 @@ final readonly class GenerateVariantHandler
                 return;
             }
 
-            if ($this->hasFreshFailMarker($path)) {
+            if ($this->recentFailures->has($path)) {
                 return;
             }
 
@@ -89,15 +92,5 @@ final readonly class GenerateVariantHandler
         } finally {
             $this->lock->release($lock);
         }
-    }
-
-    private function hasFreshFailMarker(VariantPath $path): bool
-    {
-        $failedAt = $this->storage->failMarkerTimestamp($path);
-        if (null === $failedAt) {
-            return false;
-        }
-
-        return $this->clock->now()->getTimestamp() - $failedAt->getTimestamp() < $this->failMarkerTtlSeconds;
     }
 }

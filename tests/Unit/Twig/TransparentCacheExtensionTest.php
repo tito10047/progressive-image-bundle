@@ -44,6 +44,18 @@ final class TransparentCacheExtensionTest extends TestCase
         self::assertFalse($cache->getItem('my-key')->isHit());
     }
 
+    public function testDoesNotWriteToCacheWhenAVariantRecentlyFailed(): void
+    {
+        $cache = new TagAwareAdapter(new ArrayAdapter());
+        $tracker = new PendingGenerationTracker();
+        $tracker->markFailed(new VariantId('abc'));
+        $extension = new TransparentCacheExtension($cache, null, $tracker);
+
+        $extension->saveToCache('<img>', 'my-key');
+
+        self::assertFalse($cache->getItem('my-key')->isHit());
+    }
+
     public function testStillReturnsTheContentWhenSkippingTheCacheWrite(): void
     {
         $cache = new TagAwareAdapter(new ArrayAdapter());

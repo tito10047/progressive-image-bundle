@@ -68,6 +68,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Query\PendingFallbackSt
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterSetRegistry;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\OutputFormat;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Quality;
@@ -109,6 +110,11 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
      * The metadata cache pool used unless the "cache" option names another service.
      */
     public const METADATA_CACHE_POOL = 'progressive_image.metadata_cache';
+
+    /**
+     * The pool remembering queued variants unless generation.dispatch_log names another one.
+     */
+    public const GENERATION_DISPATCH_LOG_POOL = 'progressive_image.generation_dispatch_log';
 
     public function getAlias(): string
     {
@@ -163,6 +169,16 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
         // invalidates itself when a file changes, so it deserves a lifetime (and an adapter)
         // independent of whatever else the application caches. Prepended, so an application
         // pool of the same name — e.g. with a Redis or Doctrine DBAL adapter — wins.
+        if ('async' === $resolved['generation']['strategy'] && null !== $resolved['variant_store']['storage'] && null === $resolved['generation']['dispatch_log']) {
+            $builder->prependExtensionConfig('framework', [
+                'cache' => [
+                    'pools' => [
+                        self::GENERATION_DISPATCH_LOG_POOL => [],
+                    ],
+                ],
+            ]);
+        }
+
         if (null === $resolved['cache']) {
             $builder->prependExtensionConfig('framework', [
                 'cache' => [
@@ -535,6 +551,11 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$clock', new Reference(Clock::class))
             ->setArgument('$failMarkerTtlSeconds', $configs['variant_store']['fail_marker_ttl'] ?? 300);
 
+        $container->register(RecentGenerationFailures::class)
+            ->setArgument('$storage', new Reference(VariantStorage::class))
+            ->setArgument('$clock', new Reference(Clock::class))
+            ->setArgument('$failMarkerTtlSeconds', $configs['variant_store']['fail_marker_ttl'] ?? 300);
+
         $container->register(ResolveVariantUrlHandler::class)
             ->setArgument('$specFactory', new Reference(VariantSpecFactory::class))
             ->setArgument('$hasher', new Reference(VariantIdHasher::class))
@@ -545,6 +566,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$pendingUrlBuilder', new Reference(PendingUrlBuilder::class))
             ->setArgument('$urlSigner', new Reference(UrlSigner::class))
             ->setArgument('$fallback', $fallback)
+            ->setArgument('$recentFailures', new Reference(RecentGenerationFailures::class))
             ->addTag('kernel.reset', ['method' => 'reset'])
             ->setPublic(true);
 
@@ -555,6 +577,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$tracker', new Reference(PendingGenerationTracker::class))
             ->setArgument('$dispatcher', new Reference(GenerationDispatcher::class))
             ->setArgument('$originalUrlResolver', new Reference(OriginalUrlResolver::class))
+            ->setArgument('$recentFailures', new Reference(RecentGenerationFailures::class))
             ->addTag('kernel.reset', ['method' => 'reset'])
             ->setPublic(true);
 
@@ -759,7 +782,9 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
         $container->register(MessengerGenerationDispatcher::class)
             ->setArgument('$bus', new Reference('messenger.default_bus'))
             ->setArgument('$hasher', new Reference(VariantIdHasher::class))
-            ->setShared(false);
+            ->setArgument('$dispatchLog', new Reference($configs['generation']['dispatch_log'] ?? self::GENERATION_DISPATCH_LOG_POOL))
+            ->setArgument('$pendingTtlSeconds', $configs['generation']['pending_ttl'])
+            ->addTag('kernel.reset', ['method' => 'reset']);
         $container->setAlias(GenerationDispatcher::class, MessengerGenerationDispatcher::class);
 
         $container->register(GenerateVariantMessageHandler::class)

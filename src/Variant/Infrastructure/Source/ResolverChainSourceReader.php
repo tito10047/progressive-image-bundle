@@ -16,7 +16,8 @@ namespace Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Source;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
 use Tito10047\ProgressiveImageBundle\Resolver\PathResolverInterface;
-use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotReadable;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\InvalidSourceImage;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotFound;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Dimensions;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\SourceImage;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\SourcePath;
@@ -40,12 +41,12 @@ final readonly class ResolverChainSourceReader implements SourceReader
         try {
             $absolutePath = $this->resolver->resolve($path->value);
         } catch (PathResolutionException $e) {
-            throw new SourceNotReadable(sprintf('Source "%s" could not be resolved: %s', $path->value, $e->getMessage()), previous: $e);
+            throw new SourceNotFound(sprintf('Source "%s" could not be resolved: %s', $path->value, $e->getMessage()), previous: $e);
         }
 
         $info = @getimagesize($absolutePath);
         if (false === $info) {
-            throw new SourceNotReadable(sprintf('Source "%s" is not a readable image.', $path->value));
+            throw new InvalidSourceImage(sprintf('Source "%s" is not a readable image.', $path->value));
         }
 
         $stream = $this->loader->load($absolutePath);

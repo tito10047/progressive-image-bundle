@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakePendingUrlBuilder;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeUrlSigner;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyGenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
@@ -27,6 +28,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolveVariantUrl
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterSetRegistry;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\GeneratedImage;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\OutputFormat;
@@ -38,6 +40,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Domain\Service\VariantIdHasher;
 final class ResolveVariantUrlHandlerTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
+    private FrozenClock $clock;
     private PendingGenerationTracker $tracker;
     private SpyGenerationDispatcher $dispatcher;
     private VariantIdHasher $hasher;
@@ -46,6 +49,7 @@ final class ResolveVariantUrlHandlerTest extends TestCase
     protected function setUp(): void
     {
         $this->storage = new InMemoryVariantStorage();
+        $this->clock = new FrozenClock();
         $this->tracker = new PendingGenerationTracker();
         $this->dispatcher = new SpyGenerationDispatcher();
         $this->hasher = new VariantIdHasher('secret');
@@ -67,7 +71,8 @@ final class ResolveVariantUrlHandlerTest extends TestCase
             new FakeOriginalUrlResolver(),
             new FakePendingUrlBuilder(),
             new FakeUrlSigner(),
-            $fallback
+            $fallback,
+            new RecentGenerationFailures($this->storage, $this->clock),
         );
     }
 
@@ -172,7 +177,8 @@ final class ResolveVariantUrlHandlerTest extends TestCase
             new FakeOriginalUrlResolver(),
             new FakePendingUrlBuilder(),
             new FakeUrlSigner(),
-            PendingFallbackStrategy::Original
+            PendingFallbackStrategy::Original,
+            new RecentGenerationFailures($this->storage, $this->clock),
         );
 
         $resolved = $handler($query);
@@ -198,6 +204,32 @@ final class ResolveVariantUrlHandlerTest extends TestCase
         $resolved = $handler($query);
         self::assertFalse($resolved->pending);
         self::assertSame($this->storage->publicPath($variant->path()), $resolved->url);
+    }
+
+    public function testRecentlyFailedVariantServesTheOriginalWithoutDispatchingOrCountingAsPending(): void
+    {
+        $query = $this->makeQuery();
+        $variant = Variant::request($query->source, $this->specFactory->create($query->width, $query->height, $query->filterSet, $query->poi, $query->originalDimensions, $query->context), $this->hasher);
+        $this->storage->writeFailMarker($variant->path(), $this->clock->now());
+
+        $resolved = ($this->makeHandler())($query);
+
+        self::assertFalse($resolved->pending, 'a failed variant must not force the response to no-store');
+        self::assertSame('/original/uploads/hero.jpg', $resolved->url);
+        self::assertCount(0, $this->dispatcher->dispatched());
+        self::assertFalse($this->tracker->hasPending());
+        self::assertTrue($this->tracker->hasFailed(), 'the fragment cache must still not freeze the stand-in');
+    }
+
+    public function testVariantIsDispatchedAgainOnceItsFailMarkerExpired(): void
+    {
+        $query = $this->makeQuery();
+        $variant = Variant::request($query->source, $this->specFactory->create($query->width, $query->height, $query->filterSet, $query->poi, $query->originalDimensions, $query->context), $this->hasher);
+        $this->storage->writeFailMarker($variant->path(), $this->clock->now());
+        $this->clock->advanceBySeconds(301);
+
+        self::assertTrue(($this->makeHandler())($query)->pending);
+        self::assertCount(1, $this->dispatcher->dispatched());
     }
 
     public function testDifferentQueriesAreNotMemoizedTogether(): void

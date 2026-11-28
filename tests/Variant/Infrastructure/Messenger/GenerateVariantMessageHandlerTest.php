@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Infrastructure\Messenger;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeImageManipulator;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceReader;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
@@ -22,6 +23,8 @@ use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyDomainEventBus;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Handler\GenerateVariantHandler;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotFound;
+use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\SourceNotReadable;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Filter\FilterChain;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Filter\Thumbnail;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Dimensions;
@@ -62,5 +65,41 @@ final class GenerateVariantMessageHandlerTest extends TestCase
 
         $variant = Variant::request($source, $spec, $hasher);
         self::assertTrue($storage->exists($variant->path()));
+    }
+
+    public function testMissingSourceIsNotRetriedByMessenger(): void
+    {
+        $this->expectException(UnrecoverableMessageHandlingException::class);
+
+        $this->messageHandlerFailingWith(new SourceNotFound('gone'))($this->command());
+    }
+
+    public function testTransientSourceFailureIsLeftToMessengersRetries(): void
+    {
+        $this->expectException(SourceNotReadable::class);
+
+        $this->messageHandlerFailingWith(new SourceNotReadable('timeout'))($this->command());
+    }
+
+    private function messageHandlerFailingWith(\Throwable $failure): GenerateVariantMessageHandler
+    {
+        return new GenerateVariantMessageHandler(new GenerateVariantHandler(
+            new VariantIdHasher('secret'),
+            new InMemoryGenerationLock(),
+            new InMemoryVariantStorage(),
+            FakeSourceReader::failingWith($failure),
+            new FakeImageManipulator(),
+            [],
+            new SpyDomainEventBus(),
+            new FrozenClock()
+        ));
+    }
+
+    private function command(): GenerateVariant
+    {
+        return new GenerateVariant(
+            new SourcePath('uploads/hero.jpg'),
+            new VariantSpec(FilterChain::of(Thumbnail::outbound(new Dimensions(200, 200))), OutputFormat::Webp, new Quality(82))
+        );
     }
 }

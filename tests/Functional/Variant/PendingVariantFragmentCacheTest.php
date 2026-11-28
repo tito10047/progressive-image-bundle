@@ -13,16 +13,20 @@ namespace Tito10047\ProgressiveImageBundle\Tests\Functional\Variant;
 
 use League\Flysystem\Filesystem;
 use League\Flysystem\Local\LocalFilesystemAdapter;
+use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapter;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\Filesystem\Filesystem as SymfonyFilesystem;
+use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\UX\TwigComponent\Test\InteractsWithTwigComponents;
+use Tito10047\ProgressiveImageBundle\DependencyInjection\ProgressiveImageExtension;
 use Tito10047\ProgressiveImageBundle\Tests\Integration\PGITestCase;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
 use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Messenger\GenerateVariantMessageHandler;
 
 /**
@@ -34,6 +38,7 @@ final class PendingVariantFragmentCacheTest extends PGITestCase
     use InteractsWithTwigComponents;
 
     private string $root;
+    private int $queuedInEarlierRequests = 0;
 
     protected function setUp(): void
     {
@@ -44,6 +49,11 @@ final class PendingVariantFragmentCacheTest extends PGITestCase
 
         $storage = $this->root.'/storage';
         self::bootKernel([
+            // The test kernel's cache.app is an ArrayAdapter, which services_resetter empties
+            // between requests; a real pool (filesystem, Redis, DBAL) keeps its entries.
+            'framework' => ['cache' => ['pools' => [
+                ProgressiveImageExtension::GENERATION_DISPATCH_LOG_POOL => ['adapter' => 'cache.adapter.filesystem'],
+            ]]],
             'progressive_image' => [
                 'resolvers' => ['default' => ['type' => 'filesystem', 'roots' => [$this->root.'/public']]],
                 'variant_store' => ['storage' => 'test.variant_storage'],
@@ -58,6 +68,7 @@ final class PendingVariantFragmentCacheTest extends PGITestCase
                 ->setArgument('$adapter', new Reference('test.variant_storage.adapter'))
                 ->setPublic(true);
             $container->setAlias('test.generate_variant_handler', GenerateVariantMessageHandler::class)->setPublic(true);
+            $container->setAlias('test.pending_generation_tracker', PendingGenerationTracker::class)->setPublic(true);
         });
     }
 
@@ -81,26 +92,88 @@ final class PendingVariantFragmentCacheTest extends PGITestCase
         $this->assertSame($ready, $this->renderRequest(), 'The cached fragment is the one with the generated variants.');
     }
 
+    public function testPendingVariantsAreQueuedOnlyOnceAcrossRequests(): void
+    {
+        $this->renderRequest();
+        $queued = $this->queuedSoFar();
+        $this->assertGreaterThan(0, $queued);
+
+        $this->renderRequest();
+        $this->renderRequest();
+
+        $this->assertSame($queued, $this->queuedSoFar(), 'Renders before a worker caught up must not queue the same variants again.');
+    }
+
+    public function testVariantsOfAMissingSourceStopBeingQueuedAndDoNotKeepThePagePending(): void
+    {
+        $this->renderRequest('/missing.png');
+        $sent = $this->transport()->getSent();
+        $this->assertNotEmpty($sent);
+        foreach ($sent as $envelope) {
+            $message = $envelope->getMessage();
+            $this->assertInstanceOf(GenerateVariant::class, $message);
+            try {
+                $this->generateVariantHandler()($message);
+                $this->fail('Generating a variant of a missing source must fail.');
+            } catch (UnrecoverableMessageHandlingException $e) {
+                $this->assertStringContainsString('missing.png', $e->getMessage());
+            }
+        }
+
+        // Past the dispatch throttle: only the fail markers may keep it from being queued.
+        $pool = self::getContainer()->get(ProgressiveImageExtension::GENERATION_DISPATCH_LOG_POOL);
+        $this->assertInstanceOf(CacheItemPoolInterface::class, $pool);
+        $pool->clear();
+
+        $html = $this->renderRequest('/missing.png');
+
+        $this->assertSame(\count($sent), $this->queuedSoFar(), 'Recently failed variants must not be queued again.');
+        $tracker = self::getContainer()->get('test.pending_generation_tracker');
+        $this->assertInstanceOf(PendingGenerationTracker::class, $tracker);
+        $this->assertFalse($tracker->hasPending(), 'A failed variant must not force the response to no-store.');
+        $this->assertStringContainsString('/missing.png', $html);
+    }
+
     /**
      * Each render stands for a request of its own, which starts with reset services.
      */
-    private function renderRequest(): string
+    private function renderRequest(string $src = '/photo.png'): string
     {
         $resetter = self::getContainer()->get('services_resetter');
         $this->assertInstanceOf(ResetInterface::class, $resetter);
+        // Resetting also empties the in-memory transport: keep count of what it held.
+        $this->queuedInEarlierRequests += \count($this->transport()->getSent());
         $resetter->reset();
 
-        return (string) $this->renderTwigComponent('pgi:Image', ['src' => '/photo.png', 'sizes' => 'mobile:12']);
+        return (string) $this->renderTwigComponent('pgi:Image', ['src' => $src, 'sizes' => 'mobile:12']);
+    }
+
+    private function queuedSoFar(): int
+    {
+        return $this->queuedInEarlierRequests + \count($this->transport()->getSent());
+    }
+
+    private function transport(): InMemoryTransport
+    {
+        $transport = self::getContainer()->get('messenger.transport.async_images');
+        $this->assertInstanceOf(InMemoryTransport::class, $transport);
+
+        return $transport;
+    }
+
+    private function generateVariantHandler(): GenerateVariantMessageHandler
+    {
+        $handler = self::getContainer()->get('test.generate_variant_handler');
+        $this->assertInstanceOf(GenerateVariantMessageHandler::class, $handler);
+
+        return $handler;
     }
 
     private function generateQueuedVariants(): void
     {
-        $transport = self::getContainer()->get('messenger.transport.async_images');
-        $this->assertInstanceOf(InMemoryTransport::class, $transport);
-        $handler = self::getContainer()->get('test.generate_variant_handler');
-        $this->assertInstanceOf(GenerateVariantMessageHandler::class, $handler);
+        $handler = $this->generateVariantHandler();
 
-        $sent = $transport->getSent();
+        $sent = $this->transport()->getSent();
         $this->assertNotEmpty($sent);
         foreach ($sent as $envelope) {
             $message = $envelope->getMessage();

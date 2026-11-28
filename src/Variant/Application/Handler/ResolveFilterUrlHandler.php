@@ -19,6 +19,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Port\OriginalUrlResolve
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolvedUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Query\ResolveFilterUrl;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Model\Variant;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\VariantStorage;
@@ -48,6 +49,7 @@ final class ResolveFilterUrlHandler
         private readonly PendingGenerationTracker $tracker,
         private readonly GenerationDispatcher $dispatcher,
         private readonly OriginalUrlResolver $originalUrlResolver,
+        private readonly RecentGenerationFailures $recentFailures,
     ) {
     }
 
@@ -85,6 +87,13 @@ final class ResolveFilterUrlHandler
 
         if ($this->storage->exists($path)) {
             return new ResolvedUrl($this->storage->publicPath($path), false);
+        }
+
+        if ($this->recentFailures->has($path)) {
+            // See ResolveVariantUrlHandler: retried once the fail marker expires.
+            $this->tracker->markFailed($variant->id);
+
+            return new ResolvedUrl($this->originalUrlResolver->resolve($variant->source), false);
         }
 
         $this->dispatcher->dispatch(new GenerateVariant($variant->source, $variant->spec));

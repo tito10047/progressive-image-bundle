@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Tito10047\ProgressiveImageBundle\Tests\Variant\Infrastructure\Messenger;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyMessageBus;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Command\GenerateVariant;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Filter\FilterChain;
@@ -29,12 +30,19 @@ use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Messenger\MessengerG
 final class MessengerGenerationDispatcherTest extends TestCase
 {
     private SpyMessageBus $bus;
+    private ArrayAdapter $dispatchLog;
     private MessengerGenerationDispatcher $dispatcher;
 
     protected function setUp(): void
     {
         $this->bus = new SpyMessageBus();
-        $this->dispatcher = new MessengerGenerationDispatcher($this->bus, new VariantIdHasher('secret'));
+        $this->dispatchLog = new ArrayAdapter();
+        $this->dispatcher = $this->dispatcher();
+    }
+
+    private function dispatcher(int $pendingTtlSeconds = 300): MessengerGenerationDispatcher
+    {
+        return new MessengerGenerationDispatcher($this->bus, new VariantIdHasher('secret'), $this->dispatchLog, $pendingTtlSeconds);
     }
 
     private function command(string $path): GenerateVariant
@@ -67,5 +75,51 @@ final class MessengerGenerationDispatcherTest extends TestCase
         $this->dispatcher->dispatch($this->command('uploads/b.jpg'));
 
         self::assertCount(2, $this->bus->dispatched());
+    }
+
+    public function testDoesNotQueueAVariantAgainInLaterRequestsWhileItIsPending(): void
+    {
+        $this->dispatcher->dispatch($this->command('uploads/hero.jpg'));
+        $this->dispatcher->reset();
+        $this->dispatcher->dispatch($this->command('uploads/hero.jpg'));
+        // Another server or worker process sharing the dispatch log.
+        $this->dispatcher()->dispatch($this->command('uploads/hero.jpg'));
+
+        self::assertCount(1, $this->bus->dispatched());
+    }
+
+    public function testQueuesAVariantAgainOncePendingTtlHasPassed(): void
+    {
+        $dispatcher = $this->dispatcher(pendingTtlSeconds: 1);
+        $dispatcher->dispatch($this->command('uploads/hero.jpg'));
+        $dispatcher->reset();
+
+        // ArrayAdapter has no injectable clock on every supported Symfony version.
+        usleep(1_100_000);
+        $dispatcher->dispatch($this->command('uploads/hero.jpg'));
+
+        self::assertCount(2, $this->bus->dispatched());
+    }
+
+    public function testAFailedDispatchIsNotRemembered(): void
+    {
+        $failingBus = new class implements \Symfony\Component\Messenger\MessageBusInterface {
+            public function dispatch(object $message, array $stamps = []): \Symfony\Component\Messenger\Envelope
+            {
+                throw new \Symfony\Component\Messenger\Exception\TransportException('broker down');
+            }
+        };
+        $dispatcher = new MessengerGenerationDispatcher($failingBus, new VariantIdHasher('secret'), $this->dispatchLog);
+
+        $surfaced = false;
+        try {
+            $dispatcher->dispatch($this->command('uploads/hero.jpg'));
+        } catch (\Symfony\Component\Messenger\Exception\TransportException) {
+            $surfaced = true;
+        }
+        self::assertTrue($surfaced, 'The transport failure must surface.');
+
+        $this->dispatcher()->dispatch($this->command('uploads/hero.jpg'));
+        self::assertCount(1, $this->bus->dispatched());
     }
 }

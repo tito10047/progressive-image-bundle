@@ -19,6 +19,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeOriginalUrlResolver;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeSourceReader;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FakeUrlSigner;
+use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\FrozenClock;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\InMemoryVariantStorage;
 use Tito10047\ProgressiveImageBundle\Tests\Variant\Double\SpyGenerationDispatcher;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Handler\ResolveVariantUrlHandler;
@@ -26,6 +27,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Query\PendingFallbackSt
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\FilterSetRegistry;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\PendingGenerationTracker;
+use Tito10047\ProgressiveImageBundle\Variant\Application\Service\RecentGenerationFailures;
 use Tito10047\ProgressiveImageBundle\Variant\Application\Service\VariantSpecFactory;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Exception\InvalidFilterDefinition;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Filter\Crop;
@@ -41,6 +43,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Presentation\UrlGene
 final class VariantResponsiveImageUrlGeneratorTest extends TestCase
 {
     private InMemoryVariantStorage $storage;
+    private FrozenClock $clock;
     private SpyGenerationDispatcher $dispatcher;
     private VariantIdHasher $hasher;
     private VariantSpecFactory $specFactory;
@@ -48,6 +51,7 @@ final class VariantResponsiveImageUrlGeneratorTest extends TestCase
     protected function setUp(): void
     {
         $this->storage = new InMemoryVariantStorage();
+        $this->clock = new FrozenClock();
         $this->dispatcher = new SpyGenerationDispatcher();
         $this->hasher = new VariantIdHasher('secret');
         $this->specFactory = new VariantSpecFactory(new FilterSetRegistry([], new FilterFactory()), new FilterFactory(), new AspectCropCalculator());
@@ -72,7 +76,8 @@ final class VariantResponsiveImageUrlGeneratorTest extends TestCase
             new FakeOriginalUrlResolver(),
             null,
             new FakeUrlSigner(),
-            PendingFallbackStrategy::Original
+            PendingFallbackStrategy::Original,
+            new RecentGenerationFailures($this->storage, $this->clock),
         );
 
         return new VariantResponsiveImageUrlGenerator(

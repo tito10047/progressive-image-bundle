@@ -55,6 +55,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   but their consumers are shared services, so their memo was never discarded — the page
   kept the original-image fallback, `no-store` headers and an uncached fragment. Both
   handlers are now reset on `kernel.reset`.
+- `generation.strategy: async` queued every not-yet-generated variant again on every render
+  until a worker had caught up (with the Doctrine transport one `INSERT` + `COMMIT` each: a
+  homepage with ~430 new variants spent 2.5 s of a 3.2 s render on it). A queued variant is
+  now not queued again for `generation.pending_ttl` (300 s), across requests and servers,
+  remembered in the new `progressive_image.generation_dispatch_log` pool
+  (`generation.dispatch_log` to use another one).
+- Variants of a missing or undecodable source were queued again on every render, retried
+  three times by Messenger each, and kept the page on `no-store`. While a variant's fail
+  marker is fresh it is no longer dispatched; its URL resolves to the original without
+  counting as pending (the fragment cache still skips the render). Permanent failures
+  (`SourceNotFound`, `InvalidSourceImage`, invalid spec) are rethrown as
+  `UnrecoverableMessageHandlingException`.
 - The test suite's kernel imported the bundle's own `config/services.php` as application
   configuration, which overrode every argument the extension sets on `MetadataReader`
   (`ttl`, `fallback_image`, `driver`, `loader`), so none of them was actually tested.

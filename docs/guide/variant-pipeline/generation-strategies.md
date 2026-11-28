@@ -24,13 +24,25 @@ handling the message synchronously in-process, silently making "async" behave li
 need to configure that routing entry yourself.
 
 Requires `symfony/messenger` — the container fails to compile with a clear `LogicException`
-if it's not installed. `MessengerGenerationDispatcher` deduplicates only *within the
-current request* (`$dispatchedThisRequest`); cross-request/cross-worker safety comes from
-the `GenerationLock` + storage-exists idempotency check inside `GenerateVariantHandler`
-itself — a worst case is a harmless duplicate no-op job, never a correctness problem.
+if it's not installed.
 
-A worker consumes the transport and invokes `GenerateVariantMessageHandler`, which just
-calls `GenerateVariantHandler`. See [Async Worker Setup](/cookbook/async-worker-setup).
+Until a worker has generated them, every render of a page asks for the same variants
+again. `MessengerGenerationDispatcher` therefore queues a variant at most once per
+`generation.pending_ttl` (default 300 s), remembered in the
+`progressive_image.generation_dispatch_log` pool (or the PSR-6 pool named by
+`generation.dispatch_log`) — without it, a page with a few hundred new variants would
+queue them all again on every view, and with the Doctrine transport each message is its own
+`INSERT` + `COMMIT`. Once the TTL has passed without the variant appearing (a lost message,
+a stopped worker) it is queued again. Servers that share a transport should share this pool
+too. Duplicate work is still impossible: the `GenerationLock` + storage-exists check inside
+`GenerateVariantHandler` turn any duplicate message into a no-op.
+
+A worker consumes the transport and invokes `GenerateVariantMessageHandler`, which calls
+`GenerateVariantHandler`. Failures that retrying cannot fix — a missing source
+(`SourceNotFound`), content that is not an image (`InvalidSourceImage`), an impossible spec —
+are rethrown as `UnrecoverableMessageHandlingException`, so Messenger does not retry them;
+the [fail marker](/guide/variant-pipeline/storage#fail-markers) decides when the variant is
+tried again. See [Async Worker Setup](/cookbook/async-worker-setup).
 
 ## `sync`
 

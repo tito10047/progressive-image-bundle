@@ -142,6 +142,17 @@ class ProgressiveImageTestingKernel extends Kernel
         return $routes;
     }
 
+    /**
+     * MicroKernelTrait imports services.php from the config directory, which for this
+     * kernel defaults to the bundle's own config/ — the bundle's service definitions, not an
+     * application's. Imported as application config they would override every argument the
+     * extension sets on those services, so the kernel gets a config directory of its own.
+     */
+    public function getConfigDir(): string
+    {
+        return __DIR__.'/config';
+    }
+
     public function getCacheDir(): string
     {
         return __DIR__.'/../../var/cache/tests/'.$this->cacheId;

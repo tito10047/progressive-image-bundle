@@ -92,7 +92,6 @@ class MetadataReaderTest extends PGITestCase
 
     public function testGetMetadataWithFallback(): void
     {
-        $this->markTestSkipped('Not Implemented');
         $fallbackPath = $this->tempDir.'/fallback.png';
         $this->fs->copy(__DIR__.'/../Fixtures/test.png', $fallbackPath);
 
@@ -101,7 +100,7 @@ class MetadataReaderTest extends PGITestCase
                 'resolvers' => [
                     'test' => [
                         'type' => 'filesystem',
-                        'roots' => [$this->tempDir],
+                        'roots' => [realpath($this->tempDir)],
                     ],
                 ],
                 'resolver' => 'test',

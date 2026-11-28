@@ -182,6 +182,24 @@ final class ResolveVariantUrlHandlerTest extends TestCase
         self::assertFalse($this->tracker->hasPending(), 'a page whose sync generation just succeeded has nothing pending and can be cached normally');
     }
 
+    public function testResetForgetsAVariantMemoizedAsPendingOnceItHasBeenGenerated(): void
+    {
+        $handler = $this->makeHandler();
+        $query = $this->makeQuery();
+        self::assertTrue($handler($query)->pending);
+
+        $spec = $this->specFactory->create($query->width, $query->height, $query->filterSet, $query->poi, $query->originalDimensions, $query->context);
+        $variant = Variant::request($query->source, $spec, $this->hasher);
+        $this->storage->write($variant->path(), new GeneratedImage('bytes', OutputFormat::Jpeg));
+        self::assertTrue($handler($query)->pending, 'within one request the memoized result stands');
+
+        $handler->reset();
+
+        $resolved = $handler($query);
+        self::assertFalse($resolved->pending);
+        self::assertSame($this->storage->publicPath($variant->path()), $resolved->url);
+    }
+
     public function testDifferentQueriesAreNotMemoizedTogether(): void
     {
         $handler = $this->makeHandler(PendingFallbackStrategy::Original);

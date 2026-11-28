@@ -33,8 +33,8 @@ use Tito10047\ProgressiveImageBundle\Variant\Domain\Service\VariantIdHasher;
  * variant is generating. That fits this handler's use cases anyway (API responses,
  * og:image, emails): there is no page render to block/retry against.
  *
- * Same statefulness caveat as ResolveVariantUrlHandler: infrastructure must wire this as
- * non-shared, never as a cross-request singleton.
+ * Same statefulness caveat as ResolveVariantUrlHandler: infrastructure wires reset() to
+ * kernel.reset so the memo never outlives a request.
  */
 final class ResolveFilterUrlHandler
 {
@@ -49,6 +49,15 @@ final class ResolveFilterUrlHandler
         private readonly GenerationDispatcher $dispatcher,
         private readonly OriginalUrlResolver $originalUrlResolver,
     ) {
+    }
+
+    /**
+     * Forgets what this request resolved. Called between requests (kernel.reset): a variant
+     * memoized as pending must be looked up again once its generation has finished.
+     */
+    public function reset(): void
+    {
+        $this->memo = [];
     }
 
     public function __invoke(ResolveFilterUrl $query): ResolvedUrl

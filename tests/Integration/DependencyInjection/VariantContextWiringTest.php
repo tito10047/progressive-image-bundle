@@ -91,12 +91,11 @@ final class VariantContextWiringTest extends TestCase
         self::assertFalse($firstResolve->pending, 'sync generation already completed within this same resolve() call');
         self::assertStringStartsWith('/media/pgi/', $firstResolve->url);
 
-        // ResolveVariantUrlHandler is shared(false), so fetching it again yields a fresh
-        // instance — the same as a second, independent injection point — confirming the
-        // hit isn't an artifact of the first handler's own memoization.
-        $secondResolveHandler = $container->get(ResolveVariantUrlHandler::class);
-        $hit = $secondResolveHandler($query);
-        self::assertFalse($hit->pending, 'second resolve, against a fresh handler instance, must be a storage hit');
+        // What a new request sees once kernel.reset has cleared the memo — confirming the
+        // hit isn't an artifact of the handler's own memoization.
+        $resolveHandler->reset();
+        $hit = $resolveHandler($query);
+        self::assertFalse($hit->pending, 'resolve after a reset must be a storage hit');
         self::assertStringStartsWith('/media/pgi/', $hit->url);
 
         $kernel->shutdown();

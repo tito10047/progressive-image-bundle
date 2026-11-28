@@ -117,6 +117,24 @@ final class ResolveFilterUrlHandlerTest extends TestCase
         self::assertCount(1, $this->dispatcher->dispatched(), 'must not dispatch generation twice for the same VariantId within one handler lifetime');
     }
 
+    public function testResetForgetsAVariantMemoizedAsPendingOnceItHasBeenGenerated(): void
+    {
+        $handler = $this->makeHandler();
+        $query = $this->makeQuery();
+        self::assertTrue($handler($query)->pending);
+
+        $spec = $this->specFactory->createFromFilterSet($query->filterSet, $query->context);
+        $variant = Variant::request($query->source, $spec, $this->hasher);
+        $this->storage->write($variant->path(), new GeneratedImage('bytes', OutputFormat::Jpeg));
+        self::assertTrue($handler($query)->pending, 'within one request the memoized result stands');
+
+        $handler->reset();
+
+        $resolved = $handler($query);
+        self::assertFalse($resolved->pending);
+        self::assertSame($this->storage->publicPath($variant->path()), $resolved->url);
+    }
+
     public function testDifferentQueriesAreNotMemoizedTogether(): void
     {
         $handler = $this->makeHandler();

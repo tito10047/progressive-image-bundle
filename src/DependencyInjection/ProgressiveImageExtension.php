@@ -545,8 +545,8 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$pendingUrlBuilder', new Reference(PendingUrlBuilder::class))
             ->setArgument('$urlSigner', new Reference(UrlSigner::class))
             ->setArgument('$fallback', $fallback)
-            ->setPublic(true)
-            ->setShared(false);
+            ->addTag('kernel.reset', ['method' => 'reset'])
+            ->setPublic(true);
 
         $container->register(ResolveFilterUrlHandler::class)
             ->setArgument('$specFactory', new Reference(VariantSpecFactory::class))
@@ -555,8 +555,8 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$tracker', new Reference(PendingGenerationTracker::class))
             ->setArgument('$dispatcher', new Reference(GenerationDispatcher::class))
             ->setArgument('$originalUrlResolver', new Reference(OriginalUrlResolver::class))
-            ->setPublic(true)
-            ->setShared(false);
+            ->addTag('kernel.reset', ['method' => 'reset'])
+            ->setPublic(true);
 
         $container->register(FilterUrlExtension::class)
             ->setArgument('$resolveHandler', new Reference(ResolveFilterUrlHandler::class))
@@ -737,7 +737,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
         }
 
         if ('terminate' === $strategy) {
-            // NOT setShared(false): unlike ResolveVariantUrlHandler, this class is both
+            // NOT setShared(false): this class is both
             // injected via the GenerationDispatcher alias AND separately resolved by the
             // kernel.event_listener tag to call onTerminate() — a non-shared registration
             // would make those resolve to two different instances, so onTerminate() would

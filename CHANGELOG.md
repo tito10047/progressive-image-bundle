@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GdImageAnalyzer` no longer fails on extreme aspect ratios (e.g. a 6000x10 strip),
   whose short side used to round down to a zero-pixel sample.
+- In a long-running process (FrankenPHP/RoadRunner worker, a Messenger worker rendering
+  templates) a variant once resolved as pending stayed pending for the life of the
+  process: `ResolveVariantUrlHandler`/`ResolveFilterUrlHandler` were registered non-shared,
+  but their consumers are shared services, so their memo was never discarded — the page
+  kept the original-image fallback, `no-store` headers and an uncached fragment. Both
+  handlers are now reset on `kernel.reset`.
 - The test suite's kernel imported the bundle's own `config/services.php` as application
   configuration, which overrode every argument the extension sets on `MetadataReader`
   (`ttl`, `fallback_image`, `driver`, `loader`), so none of them was actually tested.

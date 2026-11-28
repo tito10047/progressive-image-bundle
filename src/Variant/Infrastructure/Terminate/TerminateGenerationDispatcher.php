@@ -23,8 +23,7 @@ use Tito10047\ProgressiveImageBundle\Variant\Application\Port\GenerationDispatch
  * commands during the request; DI wiring (D4) registers onTerminate() as a kernel.terminate
  * listener.
  *
- * Unlike ResolveVariantUrlHandler, this class must be registered SHARED (the DI default),
- * not setShared(false): it's resolved through two different paths on the same request — the
+ * This class must be registered SHARED (the DI default), not setShared(false): it's resolved through two different paths on the same request — the
  * GenerationDispatcher alias (constructor-injected wherever dispatch() is called) and the
  * kernel.event_listener tag (which resolves it again to call onTerminate()). A non-shared
  * registration makes those two resolutions return different instances, so onTerminate()

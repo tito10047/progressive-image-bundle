@@ -43,12 +43,14 @@ final class FilterUrlExtensionWiringTest extends TestCase
         return $container;
     }
 
-    public function testResolveFilterUrlHandlerIsRegisteredNonSharedForMemoizationSafety(): void
+    public function testResolveFilterUrlHandlerMemoIsResetBetweenRequests(): void
     {
         $container = $this->buildContainer();
 
         self::assertTrue($container->hasDefinition(ResolveFilterUrlHandler::class));
-        self::assertFalse($container->getDefinition(ResolveFilterUrlHandler::class)->isShared());
+        // Non-shared would not help: FilterUrlExtension is shared and would keep its one
+        // instance (and memo) for the whole lifetime of a long-running worker.
+        self::assertSame([['method' => 'reset']], $container->getDefinition(ResolveFilterUrlHandler::class)->getTag('kernel.reset'));
     }
 
     public function testFilterUrlExtensionIsRegisteredAsATwigExtension(): void

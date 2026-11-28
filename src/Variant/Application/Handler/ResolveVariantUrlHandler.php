@@ -28,10 +28,11 @@ use Tito10047\ProgressiveImageBundle\Variant\Domain\Port\VariantStorage;
 use Tito10047\ProgressiveImageBundle\Variant\Domain\Service\VariantIdHasher;
 
 /**
- * The hot path — runs on every render. Stateful by design: it memoizes per VariantId for
- * its own lifetime so that rendering the same image twice on one page dispatches
- * generation once, not twice. Infrastructure must wire this as a non-shared (or
- * request-scoped) service, never as a singleton shared across requests.
+ * The hot path — runs on every render. Stateful by design: it memoizes per VariantId so
+ * that rendering the same image twice on one page dispatches generation once, not twice.
+ * The memo must not outlive the request — infrastructure wires reset() to kernel.reset.
+ * (Registering it non-shared is not enough: its consumers are shared services that keep
+ * their one instance for the whole lifetime of a long-running worker.).
  */
 final class ResolveVariantUrlHandler
 {
@@ -49,6 +50,15 @@ final class ResolveVariantUrlHandler
         private readonly UrlSigner $urlSigner,
         private readonly PendingFallbackStrategy $fallback,
     ) {
+    }
+
+    /**
+     * Forgets what this request resolved. Called between requests (kernel.reset): a variant
+     * memoized as pending must be looked up again once its generation has finished.
+     */
+    public function reset(): void
+    {
+        $this->memo = [];
     }
 
     public function __invoke(ResolveVariantUrl $query): ResolvedUrl

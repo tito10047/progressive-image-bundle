@@ -36,7 +36,7 @@ return static function (ContainerConfigurator $container): void {
     $services->set(MetadataReader::class)
         ->public()
         ->arg('$dispatcher', service('event_dispatcher'))
-        ->arg('$cache', service('cache.app'))
+        ->arg('$cache', service('progressive_image.metadata_cache'))
         ->arg('$analyzer', service('progressive_image.analyzer.gd'))
         ->arg('$loader', service('progressive_image.filesystem.loader'))
         ->arg('$pathResolver', service('progressive_image.resolver.default'))

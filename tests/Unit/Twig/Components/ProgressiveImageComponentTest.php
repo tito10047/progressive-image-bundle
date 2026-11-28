@@ -56,6 +56,27 @@ class ProgressiveImageComponentTest extends TestCase
         $this->assertSame('decorated-test.jpg', $component->getDecoratedSrc());
     }
 
+    public function testPlaceholderIsPendingOnlyForFoundImagesWithoutHash(): void
+    {
+        $pending = $this->createStub(MetadataReaderInterface::class);
+        $pending->method('getMetadata')->willReturn(new ImageMetadata(null, 800, 600));
+        $component = new Image($pending, [], null, $this->createStub(PreloadCollector::class));
+        $component->src = 'test.jpg';
+        $component->postMount();
+
+        $this->assertTrue($component->isPlaceholderPending());
+        $this->assertNull($component->getHash());
+        $this->assertSame([800, 600], [$component->getWidth(), $component->getHeight()]);
+
+        $missing = $this->createStub(MetadataReaderInterface::class);
+        $missing->method('getMetadata')->willThrowException(new PathResolutionException('Not found'));
+        $component = new Image($missing, [], null, $this->createStub(PreloadCollector::class));
+        $component->src = 'test.jpg';
+        $component->postMount();
+
+        $this->assertFalse($component->isPlaceholderPending());
+    }
+
     public function testComponentWithNoMetadata(): void
     {
         $metadataReader = $this->createMock(MetadataReaderInterface::class);

@@ -11,211 +11,282 @@
 
 namespace Tito10047\ProgressiveImageBundle\Tests\Unit\Service;
 
-use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Cache\Adapter\ArrayAdapter;
-use Symfony\Contracts\Cache\CacheInterface;
-use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Filesystem\Filesystem;
+use Tito10047\ProgressiveImageBundle\Analyzer\GdImageAnalyzer;
 use Tito10047\ProgressiveImageBundle\Analyzer\ImageAnalyzerInterface;
 use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
+use Tito10047\ProgressiveImageBundle\Event\ImageMetadataDeferredEvent;
 use Tito10047\ProgressiveImageBundle\Event\ImageNotFoundEvent;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
+use Tito10047\ProgressiveImageBundle\Loader\FileSystemLoader;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
-use Tito10047\ProgressiveImageBundle\Resolver\PathResolverInterface;
+use Tito10047\ProgressiveImageBundle\Resolver\FileSystemResolver;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReader;
+use Tito10047\ProgressiveImageBundle\Tests\Fixtures\ManualClockCache;
 
-// The dispatcher/cache/analyzer/loader/resolver collaborator mocks are used purely as
-// stubs in most tests here, with call verification only where a specific test cares.
-#[AllowMockObjectsWithoutExpectations]
 class MetadataReaderTest extends TestCase
 {
-    private $dispatcher;
-    private $cache;
-    private $analyzer;
-    private $loader;
-    private $pathResolver;
+    private const FIXTURE = __DIR__.'/../../Fixtures/test.png';
+
+    private string $root;
+    private Filesystem $fs;
+    private ManualClockCache $cache;
+    private EventDispatcher $dispatcher;
+    /** @var list<object> */
+    private array $events = [];
+    private CountingAnalyzer $analyzer;
 
     protected function setUp(): void
     {
-        $this->dispatcher = $this->createMock(EventDispatcherInterface::class);
-        $this->cache = $this->createMock(CacheInterface::class);
-        $this->analyzer = $this->createMock(ImageAnalyzerInterface::class);
-        $this->loader = $this->createMock(LoaderInterface::class);
-        $this->pathResolver = $this->createMock(PathResolverInterface::class);
-    }
+        $this->fs = new Filesystem();
+        $this->root = sys_get_temp_dir().'/pgi_metadata_reader_'.bin2hex(random_bytes(6));
+        $this->fs->mkdir($this->root);
+        $this->fs->copy(self::FIXTURE, $this->root.'/image.png');
 
-    public function testGetMetadataReturnsCachedValue(): void
-    {
-        $src = 'test.jpg';
-        $metadata = new ImageMetadata('hash', 100, 100);
-
-        $this->cache->expects($this->once())
-            ->method('get')
-            ->with('pgi_meta_'.md5($src))
-            ->willReturn($metadata);
-
-        $reader = new MetadataReader(
-            $this->dispatcher,
-            $this->cache,
-            $this->analyzer,
-            $this->loader,
-            $this->pathResolver,
-            3600,
-            null
-        );
-
-        $result = $reader->getMetadata($src);
-        $this->assertSame($metadata, $result);
-    }
-
-    public function testGetMetadataCalculatesAndCachesValue(): void
-    {
-        $src = 'test.jpg';
-        $path = '/absolute/path/test.jpg';
-        $metadata = new ImageMetadata('hash', 100, 100);
-
-        $this->cache->expects($this->once())
-            ->method('get')
-            ->willReturnCallback(function ($key, $callback) {
-                $item = $this->createMock(\Symfony\Contracts\Cache\ItemInterface::class);
-
-                return $callback($item);
+        $this->cache = new ManualClockCache();
+        $this->dispatcher = new EventDispatcher();
+        foreach ([ImageNotFoundEvent::NAME, ImageMetadataDeferredEvent::NAME] as $eventName) {
+            $this->dispatcher->addListener($eventName, function (object $event): void {
+                $this->events[] = $event;
             });
-
-        $this->pathResolver->expects($this->once())
-            ->method('resolve')
-            ->with($src)
-            ->willReturn($path);
-
-        $this->analyzer->expects($this->once())
-            ->method('analyze')
-            ->with($this->loader, $path)
-            ->willReturn($metadata);
-
-        $reader = new MetadataReader(
-            $this->dispatcher,
-            $this->cache,
-            $this->analyzer,
-            $this->loader,
-            $this->pathResolver,
-            3600,
-            null
-        );
-
-        $result = $reader->getMetadata($src);
-        $this->assertSame($metadata, $result);
+        }
+        $this->analyzer = new CountingAnalyzer(new GdImageAnalyzer());
     }
 
-    public function testGetMetadataDispatchesEventOnFailure(): void
+    protected function tearDown(): void
     {
-        $src = 'not-found.jpg';
+        $this->fs->remove($this->root);
+    }
 
-        $this->cache->expects($this->once())
-            ->method('get')
-            ->willReturnCallback(function ($key, $callback) {
-                $item = $this->createMock(\Symfony\Contracts\Cache\ItemInterface::class);
+    public function testAnalyzesOnceAndServesTheSecondReadFromCache(): void
+    {
+        $reader = $this->reader();
 
-                return $callback($item);
-            });
+        $first = $reader->getMetadata('image.png');
+        $second = $reader->getMetadata('image.png');
 
-        $this->pathResolver->expects($this->once())
-            ->method('resolve')
-            ->with($src)
-            ->willThrowException(new PathResolutionException());
+        $this->assertSame(1, $this->analyzer->calls());
+        $this->assertSame([100, 100], [$first->width, $first->height]);
+        $this->assertNotNull($first->originalHash);
+        $this->assertEquals($first, $second);
+    }
 
-        $this->dispatcher->expects($this->once())
-            ->method('dispatch')
-            ->with($this->isInstanceOf(ImageNotFoundEvent::class), ImageNotFoundEvent::NAME);
+    public function testCompleteMetadataNeverExpiresWithoutTtl(): void
+    {
+        $reader = $this->reader();
+        $reader->getMetadata('image.png');
 
-        $reader = new MetadataReader(
-            $this->dispatcher,
-            $this->cache,
-            $this->analyzer,
-            $this->loader,
-            $this->pathResolver,
-            3600,
-            null
-        );
+        $this->cache->advance(10 * 365 * 86400);
+        $reader->getMetadata('image.png');
 
-        $this->expectException(PathResolutionException::class);
-        $reader->getMetadata($src);
+        $this->assertSame(1, $this->analyzer->calls());
+    }
+
+    public function testReplacingTheFileInvalidatesItsCachedMetadata(): void
+    {
+        $reader = $this->reader();
+        $this->assertSame(100, $reader->getMetadata('image.png')->width);
+
+        $this->fs->copy(__DIR__.'/../../Fixtures/test_800x800.png', $this->root.'/image.png', true);
+        touch($this->root.'/image.png', time() + 10);
+
+        $this->assertSame(800, $reader->getMetadata('image.png')->width);
+        $this->assertSame(2, $this->analyzer->calls());
+    }
+
+    public function testLeadingSlashDoesNotSplitTheCache(): void
+    {
+        $reader = $this->reader();
+
+        $reader->getMetadata('/image.png');
+        $reader->getMetadata('image.png');
+
+        $this->assertSame(1, $this->analyzer->calls());
+    }
+
+    public function testUnresolvableSourceIsRememberedForMissingTtlOnly(): void
+    {
+        $reader = $this->reader(missingTtl: 60);
+
+        $this->assertNotResolvable($reader, 'missing.png');
+        $this->assertNotResolvable($reader, 'missing.png');
+        $this->assertCount(1, $this->events, 'ImageNotFoundEvent must be dispatched once while the miss is remembered.');
+
+        $this->cache->advance(61);
+        $this->assertNotResolvable($reader, 'missing.png');
+        $this->assertCount(2, $this->events);
+        $this->assertInstanceOf(ImageNotFoundEvent::class, $this->events[1]);
     }
 
     public function testFallbackMetadataIsComputedOnceAndSharedAcrossDifferentBrokenSources(): void
     {
-        $fallbackPath = 'fallback.jpg';
-        $resolvedFallbackPath = '/absolute/path/fallback.jpg';
-        $metadata = new ImageMetadata('hash', 1, 1);
+        $reader = $this->reader(fallbackPath: 'image.png');
 
-        $this->pathResolver->method('resolve')->willReturnCallback(
-            function (string $path) use ($fallbackPath, $resolvedFallbackPath) {
-                if ($fallbackPath === $path) {
-                    return $resolvedFallbackPath;
-                }
+        $first = $reader->getMetadata('broken-one.png');
+        $second = $reader->getMetadata('broken-two.png');
 
-                throw new PathResolutionException();
-            }
-        );
-
-        // The expensive analysis of the shared fallback image must only run once, even
-        // though it's reached via two different unresolvable original sources.
-        $this->analyzer->expects($this->once())
-            ->method('analyze')
-            ->with($this->loader, $resolvedFallbackPath)
-            ->willReturn($metadata);
-
-        $reader = new MetadataReader(
-            $this->dispatcher,
-            new ArrayAdapter(),
-            $this->analyzer,
-            $this->loader,
-            $this->pathResolver,
-            3600,
-            $fallbackPath
-        );
-
-        $result1 = $reader->getMetadata('broken-one.jpg');
-        $result2 = $reader->getMetadata('broken-two.jpg');
-
-        // ArrayAdapter deep-clones cached objects on read, so the two results are equal
-        // (same underlying analysis) but not the same instance.
-        $this->assertEquals($metadata, $result1);
-        $this->assertEquals($metadata, $result2);
+        $this->assertSame(1, $this->analyzer->calls());
+        $this->assertSame(100, $first->width);
+        $this->assertEquals($first, $second);
     }
 
-    public function testUnresolvableSourceWithoutFallbackIsNegativelyCachedAndDoesNotRetryResolution(): void
+    public function testUnresolvableFallbackDispatchesNotFoundForTheFallbackItself(): void
     {
-        $src = 'permanently-missing.jpg';
+        $reader = $this->reader(fallbackPath: 'no-fallback.png');
 
-        // Resolution (and the resulting event dispatch) must only happen once: the second
-        // request for the same permanently-broken source should be served from a cached
-        // negative result instead of retrying resolve().
-        $this->pathResolver->expects($this->once())
-            ->method('resolve')
-            ->with($src)
-            ->willThrowException(new PathResolutionException());
+        $this->assertNotResolvable($reader, 'missing.png');
 
-        $this->dispatcher->expects($this->once())
-            ->method('dispatch')
-            ->with($this->isInstanceOf(ImageNotFoundEvent::class), ImageNotFoundEvent::NAME);
+        $paths = array_map(static fn (object $event): ?string => $event instanceof ImageNotFoundEvent ? $event->getPath() : null, $this->events);
+        $this->assertSame(['missing.png', 'no-fallback.png'], $paths);
+    }
 
-        $reader = new MetadataReader(
+    public function testDeferredReadReturnsHeaderDimensionsWithoutOpeningTheFile(): void
+    {
+        $loader = $this->createMock(LoaderInterface::class);
+        $loader->expects($this->never())->method('load');
+
+        $metadata = $this->reader(defer: true, loader: $loader)->getMetadata('image.png');
+
+        $this->assertSame([100, 100], [$metadata->width, $metadata->height]);
+        $this->assertNull($metadata->originalHash);
+        $this->assertFalse($metadata->hasPlaceholder());
+        $this->assertSame(0, $this->analyzer->calls());
+        $this->assertCount(1, $this->events);
+        $this->assertInstanceOf(ImageMetadataDeferredEvent::class, $this->events[0]);
+        $this->assertSame('image.png', $this->events[0]->getSrc());
+    }
+
+    public function testDeferredSourceIsScheduledAgainOnlyAfterPendingTtl(): void
+    {
+        $reader = $this->reader(defer: true, pendingTtl: 120);
+
+        $reader->getMetadata('image.png');
+        $reader->getMetadata('image.png');
+        $this->assertCount(1, $this->events);
+
+        $this->cache->advance(121);
+        $reader->getMetadata('image.png');
+        $this->assertCount(2, $this->events);
+        $this->assertSame(0, $this->analyzer->calls());
+    }
+
+    public function testDeferredSourceIsCompleteOnceWarmed(): void
+    {
+        $reader = $this->reader(defer: true);
+        $reader->getMetadata('image.png');
+
+        $this->assertTrue($reader->warm('image.png'));
+        $metadata = $reader->getMetadata('image.png');
+
+        $this->assertNotNull($metadata->originalHash);
+        $this->assertSame(1, $this->analyzer->calls());
+        $this->assertCount(1, $this->events);
+    }
+
+    public function testDeferredSourceWithoutReadableHeaderIsAnalyzedRightAway(): void
+    {
+        // A format getimagesize() does not know, as far as its header goes.
+        file_put_contents($this->root.'/unknown.img', 'neither PNG nor JPEG nor any other header');
+        $analyzer = $this->createMock(ImageAnalyzerInterface::class);
+        $analyzer->expects($this->once())->method('analyze')->willReturn(new ImageMetadata('hash', 10, 10));
+
+        $metadata = $this->reader(defer: true, analyzer: $analyzer)->getMetadata('unknown.img');
+
+        $this->assertSame('hash', $metadata->originalHash);
+        $this->assertSame([], $this->events);
+    }
+
+    public function testWarmReportsWhetherItAnalyzed(): void
+    {
+        $reader = $this->reader();
+
+        $this->assertTrue($reader->warm('image.png'));
+        $this->assertFalse($reader->warm('image.png'));
+        $this->assertTrue($reader->warm('image.png', force: true));
+        $this->assertSame(2, $this->analyzer->calls());
+    }
+
+    public function testRenderAfterWarmIsServedFromCache(): void
+    {
+        $analyzer = $this->createMock(ImageAnalyzerInterface::class);
+        $analyzer->expects($this->once())->method('analyze')->willReturn(new ImageMetadata('hash', 100, 100));
+        $reader = $this->reader(analyzer: $analyzer);
+
+        $reader->warm('image.png');
+
+        $this->assertSame('hash', $reader->getMetadata('image.png')->originalHash);
+    }
+
+    public function testWarmOfUnresolvableSourceThrows(): void
+    {
+        $this->expectException(PathResolutionException::class);
+
+        $this->reader()->warm('missing.png');
+    }
+
+    public function testWarmReplacesARememberedMissOnceTheFileExists(): void
+    {
+        $reader = $this->reader(missingTtl: 3600);
+        $this->assertNotResolvable($reader, 'late.png');
+
+        $this->fs->copy(self::FIXTURE, $this->root.'/late.png');
+
+        $this->assertTrue($reader->warm('late.png'));
+        $this->assertSame(100, $reader->getMetadata('late.png')->width);
+    }
+
+    private function reader(
+        bool $defer = false,
+        ?string $fallbackPath = null,
+        int $pendingTtl = 300,
+        int $missingTtl = 300,
+        ?LoaderInterface $loader = null,
+        ?ImageAnalyzerInterface $analyzer = null,
+    ): MetadataReader {
+        return new MetadataReader(
             $this->dispatcher,
-            new ArrayAdapter(),
-            $this->analyzer,
-            $this->loader,
-            $this->pathResolver,
-            3600,
-            null
+            $this->cache,
+            $analyzer ?? $this->analyzer,
+            $loader ?? new FileSystemLoader(),
+            new FileSystemResolver([$this->root]),
+            null,
+            $fallbackPath,
+            $defer,
+            $pendingTtl,
+            $missingTtl,
         );
+    }
 
+    private function assertNotResolvable(MetadataReader $reader, string $src): void
+    {
         try {
             $reader->getMetadata($src);
-            $this->fail('Expected a PathResolutionException.');
-        } catch (PathResolutionException) {
+            $this->fail(sprintf('Expected "%s" not to resolve.', $src));
+        } catch (PathResolutionException $e) {
+            $this->assertStringContainsString('not resolvable', $e->getMessage());
         }
+    }
+}
 
-        $this->expectException(PathResolutionException::class);
-        $reader->getMetadata($src);
+final class CountingAnalyzer implements ImageAnalyzerInterface
+{
+    private int $calls = 0;
+
+    public function __construct(private readonly ImageAnalyzerInterface $inner)
+    {
+    }
+
+    public function analyze(LoaderInterface $loader, string $path): ImageMetadata
+    {
+        ++$this->calls;
+
+        return $this->inner->analyze($loader, $path);
+    }
+
+    public function calls(): int
+    {
+        return $this->calls;
     }
 }

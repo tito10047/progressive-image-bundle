@@ -43,7 +43,7 @@ progressive_image:
 progressive_image:
     driver: gd # gd | imagick, default: gd — also selects the Intervention Image driver when the Variant pipeline is enabled
     loader: null # string|null, default: null — service id; falls back to progressive_image.filesystem.loader
-    cache: null # string|null, default: null — service id for the *metadata* cache (dimensions/Blurhash); falls back to cache.app
+    cache: null # string|null, default: null — service id for the *metadata* cache (dimensions/Blurhash); falls back to the progressive_image.metadata_cache pool, see Caching
     image_cache_service: cache.app # string — service id used when image_cache_enabled: true; must resolve to a TagAwareCacheInterface (checked at compile time)
     hash_resolution: # deprecated since 2.0, removed in 3.0 — it was never read by any analyzer
         width: 10
@@ -51,6 +51,11 @@ progressive_image:
     fallback_image: null # string|null, default: null — path used when metadata resolution fails entirely
     image_cache_enabled: false # bool, default: false — fragment-caches the rendered <twig:pgi:Image> HTML, see Caching
     ttl: null # int|null, default: null — TTL (seconds) for both the metadata cache and the fragment cache
+    metadata:
+        strategy: sync # sync | terminate | async | manual, default: sync — when a source rendered for the first time is analyzed, see Caching
+        transport: async_images # string, default: async_images — Messenger transport ComputeImageMetadata is routed to (strategy: async only)
+        pending_ttl: 300 # int, default: 300 — seconds a source rendered without its placeholder waits before it is scheduled again
+        missing_ttl: 300 # int, default: 300 — seconds an unresolvable source is remembered as missing
 ```
 
 ## Retina

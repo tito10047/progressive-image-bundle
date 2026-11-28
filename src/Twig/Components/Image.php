@@ -156,6 +156,15 @@ final class Image
         return $this->metadata?->originalHash;
     }
 
+    /**
+     * Whether the image was found but its placeholder is still being computed outside the
+     * request: it renders at its correct size, just without a Blurhash for now.
+     */
+    public function isPlaceholderPending(): bool
+    {
+        return null !== $this->metadata && !$this->metadata->hasPlaceholder();
+    }
+
     public function getWidth(): ?int
     {
         return $this->decoratedWidth;

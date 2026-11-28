@@ -38,7 +38,7 @@
 		{{ block('img_tag') }}
 	{% endif %}
 
-	{% if this.hash is null %}
+	{% if this.hash is null and not this.placeholderPending %}
 		<div
 				{{ stimulus_target(this.controller,'errorOverlay') }}
 				class="progressive-image-error-overlay"

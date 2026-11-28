@@ -24,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ux-twig-component 2.36 and 3.5, the constraint was simply narrower than the
   code.
 
+- Image metadata (dimensions + Blurhash) is cached in a pool of its own,
+  `progressive_image.metadata_cache`, instead of `cache.app`, so it can be given a
+  persistent adapter and survive deploys (see *Caching*). Each entry carries the size and
+  modification time of its file and is recomputed when the file changes; entries never
+  expire unless `ttl` is set. Existing entries in `cache.app` are not migrated — run
+  `progressive-image:metadata:warm` once after upgrading.
+- An unresolvable source is remembered as missing for `metadata.missing_ttl` (300 s)
+  instead of for `ttl`, so an image uploaded after it was first referenced shows up.
+- Leading slashes no longer split the metadata cache: `/uploads/a.jpg` and
+  `uploads/a.jpg` share one entry.
+- `ImageMetadata::$originalHash` is nullable: `null` while the Blurhash is still being
+  computed outside the request. The component's error overlay now checks
+  `this.hash is null and not this.placeholderPending` — update overridden
+  `Image.html.twig` templates accordingly.
+- `MetadataReaderInterface` gained `warm()` [BC BREAK for custom implementations].
+
 ### Deprecated
 
 - `hash_resolution`: no analyzer has ever read it. It now triggers a deprecation when
@@ -33,9 +49,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GdImageAnalyzer` no longer fails on extreme aspect ratios (e.g. a 6000x10 strip),
   whose short side used to round down to a zero-pixel sample.
+- The test suite's kernel imported the bundle's own `config/services.php` as application
+  configuration, which overrode every argument the extension sets on `MetadataReader`
+  (`ttl`, `fallback_image`, `driver`, `loader`), so none of them was actually tested.
 
 ### Added
 
+- `metadata.strategy` (`sync` | `terminate` | `async` | `manual`, default `sync`): compute
+  the metadata of a source rendered for the first time in the request (as before), after
+  the response, in a Messenger worker, or only on demand. Until then the image renders
+  at its correct size (header dimensions via `getimagesize()`) without placeholder and is
+  not fragment-cached; it is scheduled at most once per `metadata.pending_ttl`.
+- `progressive-image:metadata:warm` command (sources and/or `--dir` scans; skips
+  up-to-date entries, `--force` recomputes), `MetadataReaderInterface::warm()`, the
+  `ComputeImageMetadata` message with its handler, `ImageMetadataDeferredEvent`, and a
+  public `MetadataReaderInterface` alias for autowiring.
+- `Image::isPlaceholderPending()` (`this.placeholderPending` in templates).
 - A CI job, *Tests (Symfony UX 2.x)*, that pins Symfony UX back to 2.x. Every
   other job resolves to the highest version, so without it the 2.x half of the
   supported range silently stops being tested.

@@ -16,6 +16,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
 use Symfony\UX\TwigComponent\Event\PreCreateForRenderEvent;
 use Symfony\UX\TwigComponent\Event\PreRenderEvent;
+use Tito10047\ProgressiveImageBundle\Twig\Components\Image;
 
 final class TransparentImageCacheSubscriber implements EventSubscriberInterface
 {
@@ -51,6 +52,13 @@ final class TransparentImageCacheSubscriber implements EventSubscriberInterface
     public function onPreRender(PreRenderEvent $event): void
     {
         if (!$this->enabled || 'pgi:Image' !== $event->getMetadata()->getName()) {
+            return;
+        }
+
+        $component = $event->getComponent();
+        if ($component instanceof Image && $component->isPlaceholderPending()) {
+            // Caching this render would freeze the missing placeholder into the fragment
+            // long after the deferred analysis has produced it.
             return;
         }
 

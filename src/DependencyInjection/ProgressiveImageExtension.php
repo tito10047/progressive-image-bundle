@@ -31,9 +31,15 @@ use Symfony\Component\Lock\Store\StoreFactory;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Tito10047\ProgressiveImageBundle\Command\GenerateCustomCssCommand;
+use Tito10047\ProgressiveImageBundle\Command\MetadataWarmCommand;
 use Tito10047\ProgressiveImageBundle\Command\RemoveVariantCommand;
 use Tito10047\ProgressiveImageBundle\Command\WarmVariantCommand;
+use Tito10047\ProgressiveImageBundle\Event\ImageMetadataDeferredEvent;
 use Tito10047\ProgressiveImageBundle\Event\TransparentImageCacheSubscriber;
+use Tito10047\ProgressiveImageBundle\Metadata\ComputeImageMetadata;
+use Tito10047\ProgressiveImageBundle\Metadata\ComputeImageMetadataHandler;
+use Tito10047\ProgressiveImageBundle\Metadata\MessengerMetadataScheduler;
+use Tito10047\ProgressiveImageBundle\Metadata\TerminateMetadataScheduler;
 use Tito10047\ProgressiveImageBundle\Modifier\BaseFilterModifier;
 use Tito10047\ProgressiveImageBundle\Modifier\FilterModifierInterface;
 use Tito10047\ProgressiveImageBundle\Modifier\ModifierInterface;
@@ -42,6 +48,7 @@ use Tito10047\ProgressiveImageBundle\Resolver\AssetMapperResolver;
 use Tito10047\ProgressiveImageBundle\Resolver\ChainResolver;
 use Tito10047\ProgressiveImageBundle\Resolver\FileSystemResolver;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReader;
+use Tito10047\ProgressiveImageBundle\Service\MetadataReaderInterface;
 use Tito10047\ProgressiveImageBundle\Service\PreloadCollector;
 use Tito10047\ProgressiveImageBundle\Service\ResponsiveAttributeGenerator;
 use Tito10047\ProgressiveImageBundle\Twig\Components\Image;
@@ -98,6 +105,11 @@ use Tito10047\ProgressiveImageBundle\Variant\Infrastructure\Terminate\TerminateG
 
 final class ProgressiveImageExtension extends Extension implements PrependExtensionInterface
 {
+    /**
+     * The metadata cache pool used unless the "cache" option names another service.
+     */
+    public const METADATA_CACHE_POOL = 'progressive_image.metadata_cache';
+
     public function getAlias(): string
     {
         return 'progressive_image';
@@ -133,6 +145,29 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
                 'messenger' => [
                     'routing' => [
                         GenerateVariant::class => $resolved['generation']['transport'],
+                    ],
+                ],
+            ]);
+        }
+        if ('async' === $resolved['metadata']['strategy'] && interface_exists(MessageBusInterface::class)) {
+            $builder->prependExtensionConfig('framework', [
+                'messenger' => [
+                    'routing' => [
+                        ComputeImageMetadata::class => $resolved['metadata']['transport'],
+                    ],
+                ],
+            ]);
+        }
+
+        // A pool of its own rather than cache.app: metadata is expensive to compute and
+        // invalidates itself when a file changes, so it deserves a lifetime (and an adapter)
+        // independent of whatever else the application caches. Prepended, so an application
+        // pool of the same name — e.g. with a Redis or Doctrine DBAL adapter — wins.
+        if (null === $resolved['cache']) {
+            $builder->prependExtensionConfig('framework', [
+                'cache' => [
+                    'pools' => [
+                        self::METADATA_CACHE_POOL => [],
                     ],
                 ],
             ]);
@@ -173,7 +208,7 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
         };
 
         $loaderId = $configs['loader'] ?? 'progressive_image.filesystem.loader';
-        $cacheId = $configs['cache'] ?? 'cache.app';
+        $cacheId = $configs['cache'] ?? self::METADATA_CACHE_POOL;
         $imageCacheServiceId = $configs['image_cache_service'] ?? 'cache.app';
         $imageCacheEnabled = $configs['image_cache_enabled'] ?? false;
         $ttl = $configs['ttl'] ?? null;
@@ -203,7 +238,12 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$cache', new Reference($cacheId))
             ->setArgument('$ttl', $configs['ttl'] ?? null)
             ->setArgument('$fallbackPath', $configs['fallback_image'] ?? null)
+            ->setArgument('$deferAnalysis', 'sync' !== $configs['metadata']['strategy'])
+            ->setArgument('$pendingTtl', $configs['metadata']['pending_ttl'])
+            ->setArgument('$missingTtl', $configs['metadata']['missing_ttl'])
         ;
+        $container->setAlias(MetadataReaderInterface::class, MetadataReader::class)->setPublic(true);
+        $this->configureMetadataComputation($configs['metadata'], $container);
         $container->setParameter('progressive_image.image_cache_enabled', $imageCacheEnabled);
         $container->setParameter('progressive_image.ttl', $ttl);
         $container->setParameter('progressive_image.image_configs', $configs['image_configs'] ?? []);
@@ -298,6 +338,43 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
         // own ->info() description ("Overrides the default/Variant-pipeline generator").
         if (!$generatorId && null !== ($configs['variant_store']['storage'] ?? null)) {
             $container->setAlias(ResponsiveImageUrlGeneratorInterface::class, VariantResponsiveImageUrlGenerator::class)->setPublic(true);
+        }
+    }
+
+    /**
+     * @param array{strategy: string, transport: string, pending_ttl: int, missing_ttl: int} $config
+     */
+    private function configureMetadataComputation(array $config, ContainerBuilder $container): void
+    {
+        $container->register(MetadataWarmCommand::class)
+            ->setArgument('$reader', new Reference(MetadataReaderInterface::class))
+            ->setArgument('$projectDir', new Parameter('kernel.project_dir'))
+            ->addTag('console.command');
+
+        // Registered whatever the strategy: applications may dispatch ComputeImageMetadata
+        // themselves, e.g. right after an upload.
+        if (interface_exists(MessageBusInterface::class)) {
+            $container->register(ComputeImageMetadataHandler::class)
+                ->setArgument('$reader', new Reference(MetadataReaderInterface::class))
+                ->addTag('messenger.message_handler', ['handles' => ComputeImageMetadata::class]);
+        }
+
+        if ('terminate' === $config['strategy']) {
+            $container->register(TerminateMetadataScheduler::class)
+                ->setArgument('$reader', new Reference(MetadataReaderInterface::class))
+                ->setArgument('$logger', new Reference('logger'))
+                ->addTag('kernel.event_listener', ['event' => ImageMetadataDeferredEvent::NAME, 'method' => 'onMetadataDeferred'])
+                ->addTag('kernel.event_listener', ['event' => 'kernel.terminate', 'method' => 'onTerminate'])
+                ->addTag('kernel.reset', ['method' => 'reset']);
+        } elseif ('async' === $config['strategy']) {
+            if (!interface_exists(MessageBusInterface::class)) {
+                throw new \LogicException('progressive_image.metadata.strategy is "async" but symfony/messenger is not installed. Run "composer require symfony/messenger", or set the strategy to "sync", "terminate" or "manual".');
+            }
+
+            $container->register(MessengerMetadataScheduler::class)
+                ->setArgument('$bus', new Reference('messenger.default_bus'))
+                ->setArgument('$logger', new Reference('logger'))
+                ->addTag('kernel.event_listener', ['event' => ImageMetadataDeferredEvent::NAME, 'method' => '__invoke']);
         }
     }
 

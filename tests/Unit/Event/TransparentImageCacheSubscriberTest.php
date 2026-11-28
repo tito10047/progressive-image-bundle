@@ -21,17 +21,21 @@ use Symfony\UX\TwigComponent\ComponentMetadata;
 use Symfony\UX\TwigComponent\Event\PreCreateForRenderEvent;
 use Symfony\UX\TwigComponent\Event\PreRenderEvent;
 use Symfony\UX\TwigComponent\MountedComponent;
+use Tito10047\ProgressiveImageBundle\DTO\ImageMetadata;
 use Tito10047\ProgressiveImageBundle\Event\TransparentImageCacheSubscriber;
+use Tito10047\ProgressiveImageBundle\Service\MetadataReaderInterface;
+use Tito10047\ProgressiveImageBundle\Service\PreloadCollector;
+use Tito10047\ProgressiveImageBundle\Twig\Components\Image;
 use Tito10047\ProgressiveImageBundle\Twig\TransparentCacheExtension;
 use Twig\Runtime\EscaperRuntime;
 
 final class TransparentImageCacheSubscriberTest extends TestCase
 {
-    private function createMounted(array $inputProps): MountedComponent
+    private function createMounted(array $inputProps, object $component = new \stdClass()): MountedComponent
     {
         return new MountedComponent(
             'pgi:Image',
-            new \stdClass(),
+            $component,
             new ComponentAttributes([], new EscaperRuntime()),
             $inputProps,
         );
@@ -80,5 +84,22 @@ final class TransparentImageCacheSubscriberTest extends TestCase
         $subscriber->onPreCreate(new PreCreateForRenderEvent('pgi:Image', $inputProps));
 
         self::assertFalse($cache->getItem($key)->isHit(), 'a cache miss must not write anything to the cache');
+    }
+
+    public function testRenderWhosePlaceholderIsStillPendingIsNotWrappedForCaching(): void
+    {
+        $reader = $this->createStub(MetadataReaderInterface::class);
+        $reader->method('getMetadata')->willReturn(new ImageMetadata(null, 800, 600));
+        $image = new Image($reader, [], null, $this->createStub(PreloadCollector::class));
+        $image->src = 'a.jpg';
+        $image->postMount();
+
+        $metadata = new ComponentMetadata(['key' => 'pgi:Image', 'template' => '@ProgressiveImage/image.html.twig']);
+        $preRender = new PreRenderEvent($this->createMounted(['src' => 'a.jpg'], $image), $metadata, ['src' => 'a.jpg']);
+        (new TransparentImageCacheSubscriber(new TagAwareAdapter(new ArrayAdapter()), true, null))->onPreRender($preRender);
+
+        self::assertTrue($image->isPlaceholderPending());
+        self::assertSame('@ProgressiveImage/image.html.twig', $preRender->getTemplate());
+        self::assertArrayNotHasKey('pgi_cache_key', $preRender->getVariables());
     }
 }

@@ -69,5 +69,38 @@ final class ProductThumbnailUrlProvider
 }
 ```
 
+## Analyze uploads right away
+
+Without anything else, a freshly uploaded image is analyzed (dimensions + Blurhash) the
+first time a page renders it. To move that work to the upload itself, warm the metadata
+from Vich's `post_upload` event — synchronously, or in a worker via the
+`ComputeImageMetadata` message:
+
+```php
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Tito10047\ProgressiveImageBundle\Metadata\ComputeImageMetadata;
+use Vich\UploaderBundle\Event\Event;
+use Vich\UploaderBundle\Event\Events;
+
+#[AsEventListener(Events::POST_UPLOAD)]
+final class WarmUploadedImageMetadata
+{
+    public function __construct(private readonly MessageBusInterface $bus) {}
+
+    public function __invoke(Event $event): void
+    {
+        // The same src the templates above pass to <twig:pgi:Image>.
+        $src = $event->getMapping()->getFileName($event->getObject());
+        if (null === $src) {
+            return;
+        }
+
+        $this->bus->dispatch(new ComputeImageMetadata($src));
+        // or, in the request: $metadataReader->warm($src) with MetadataReaderInterface injected
+    }
+}
+```
+
 That's the whole integration — Vich owns the upload lifecycle (naming, deletion,
 namer strategies), PGI owns everything downstream of "here's a path."

@@ -78,8 +78,10 @@ CLS) containing:
 - a `<canvas>` placeholder, decoded client-side from the image's Blurhash;
 - either a `<picture>` with one `<source>` per resolved breakpoint/format (when `sizes`
   produced responsive attributes) or a single `<img>`;
-- an error overlay, shown automatically whenever metadata resolution failed (i.e. no
-  Blurhash could be computed).
+- an error overlay, shown automatically whenever the source could not be resolved. An
+  image whose Blurhash is still being computed outside the request (see
+  [`metadata.strategy`](/guide/caching#keep-it-out-of-the-request)) renders at its
+  correct size without placeholder instead — `this.placeholderPending` is true for it.
 
 The `<img>` itself is revealed (and the placeholder hidden) once it fires `load`, via the
 `progressive-image` Stimulus controller (`assets/controllers/progressive-image_controller.js`).

@@ -10,7 +10,6 @@
  */
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Dotenv\Dotenv;
-use Symfony\Component\ErrorHandler\ErrorHandler;
 
 // needed to avoid encoding issues when running tests on different platforms
 setlocale(LC_ALL, 'en_US.UTF-8');
@@ -19,8 +18,6 @@ setlocale(LC_ALL, 'en_US.UTF-8');
 date_default_timezone_set('UTC');
 
 require dirname(__DIR__).'/vendor/autoload.php';
-
-ErrorHandler::register(null, false);
 
 (new Dotenv())->bootEnv(dirname(__DIR__).'/tests/.env');
 // $kernel = new Kernel('test', 'AssetMapper/config');

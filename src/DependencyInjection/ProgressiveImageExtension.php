@@ -198,10 +198,11 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             return false;
         }
 
+        // Every supported FrameworkBundle (^6.4) ships asset_mapper support; Symfony 8.2 dropped
+        // Resources/config/asset_mapper.php, so probing for that file no longer works.
         $bundlesMetadata = $container->getParameter('kernel.bundles_metadata');
 
-        return isset($bundlesMetadata['FrameworkBundle'])
-            && is_file($bundlesMetadata['FrameworkBundle']['path'].'/Resources/config/asset_mapper.php');
+        return isset($bundlesMetadata['FrameworkBundle']);
     }
 
     public function load(array $configs, ContainerBuilder $container): void

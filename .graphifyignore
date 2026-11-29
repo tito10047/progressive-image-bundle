@@ -1,0 +1,18 @@
+# >>> graphify-symfony (managed block; `graphify-symfony teardown` removes it) >>>
+vendor/
+var/
+node_modules/
+public/build/
+public/bundles/
+assets/vendor/
+translations/
+migrations/
+*.min.js
+composer.lock
+symfony.lock
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+importmap.lock
+.claude/
+# <<< graphify-symfony <<<

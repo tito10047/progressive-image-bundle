@@ -39,6 +39,7 @@ use Tito10047\ProgressiveImageBundle\Event\TransparentImageCacheSubscriber;
 use Tito10047\ProgressiveImageBundle\Metadata\ComputeImageMetadata;
 use Tito10047\ProgressiveImageBundle\Metadata\ComputeImageMetadataHandler;
 use Tito10047\ProgressiveImageBundle\Metadata\MessengerMetadataScheduler;
+use Tito10047\ProgressiveImageBundle\Metadata\PoolMetadataPreloader;
 use Tito10047\ProgressiveImageBundle\Metadata\TerminateMetadataScheduler;
 use Tito10047\ProgressiveImageBundle\Modifier\BaseFilterModifier;
 use Tito10047\ProgressiveImageBundle\Modifier\FilterModifierInterface;
@@ -262,6 +263,8 @@ final class ProgressiveImageExtension extends Extension implements PrependExtens
             ->setArgument('$missingTtl', $configs['metadata']['missing_ttl'])
         ;
         $container->setAlias(MetadataReaderInterface::class, MetadataReader::class)->setPublic(true);
+        // Preloaded entries are only of use when they come from the pool the reader reads.
+        $container->getDefinition(PoolMetadataPreloader::class)->setArgument('$cache', new Reference($cacheId));
         $this->configureMetadataComputation($configs['metadata'], $container);
         $container->setParameter('progressive_image.image_cache_enabled', $imageCacheEnabled);
         $container->setParameter('progressive_image.ttl', $ttl);

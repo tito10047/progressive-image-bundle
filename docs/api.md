@@ -22,6 +22,14 @@ Terse, lookup-oriented reference. For explanations and examples, follow the link
 | `priority` | `string` | `'high'` |
 | `ttl` | `?int` | bundle default |
 
+## Metadata
+
+| Service / function | Signature | Purpose |
+|:--|:--|:--|
+| `Service\MetadataReaderInterface` | `getMetadata(string $src): ImageMetadata`; `warm(string $src, bool $force = false): bool` | Read (rendering) and compute (warming) a source's dimensions + Blurhash |
+| `Service\MetadataPreloaderInterface` | `preload(iterable<string\|Stringable\|null> $sources): void` | Fetch many sources' cached metadata in one `getItems()`; see [Caching](/guide/caching#one-round-trip-per-page) |
+| Twig `pgi_preload_metadata(sources)` | prints nothing | Template-side `MetadataPreloaderInterface::preload()` |
+
 ## Variant Domain ports (`Variant\Domain\Port\*`)
 
 | Interface | Method(s) | Built-in adapter |

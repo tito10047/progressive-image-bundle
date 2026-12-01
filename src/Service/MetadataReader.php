@@ -23,24 +23,24 @@ use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\Exception\UnsupportedImageTypeException;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
 use Tito10047\ProgressiveImageBundle\Metadata\MetadataCacheEntry;
+use Tito10047\ProgressiveImageBundle\Metadata\MetadataCacheKey;
+use Tito10047\ProgressiveImageBundle\Metadata\MetadataRegistry;
 use Tito10047\ProgressiveImageBundle\Resolver\PathResolverInterface;
 
 final class MetadataReader implements MetadataReaderInterface
 {
-    /**
-     * Versioned so entries written by earlier releases (plain ImageMetadata values) are
-     * never read back as a MetadataCacheEntry. Bump it whenever the entry format changes.
-     */
-    private const KEY_PREFIX = 'pgi_meta_v2_';
+    private readonly MetadataRegistry $registry;
 
     /**
-     * @param bool $deferAnalysis Render sources seen for the first time with their dimensions
-     *                            only and leave the analysis to ImageMetadataDeferredEvent
-     *                            listeners, instead of analyzing them within the request
-     * @param int  $pendingTtl    Seconds a deferred source keeps its provisional metadata
-     *                            before it is deferred (and the event dispatched) again
-     * @param int  $missingTtl    Seconds an unresolvable or unanalyzable source is remembered
-     *                            as such
+     * @param bool              $deferAnalysis Render sources seen for the first time with their dimensions
+     *                                         only and leave the analysis to ImageMetadataDeferredEvent
+     *                                         listeners, instead of analyzing them within the request
+     * @param int               $pendingTtl    Seconds a deferred source keeps its provisional metadata
+     *                                         before it is deferred (and the event dispatched) again
+     * @param int               $missingTtl    Seconds an unresolvable or unanalyzable source is remembered
+     *                                         as such
+     * @param ?MetadataRegistry $registry      Entries the current request already read, consulted
+     *                                         before the pool; shared with the metadata preloader
      */
     public function __construct(
         private readonly EventDispatcherInterface $dispatcher,
@@ -53,7 +53,9 @@ final class MetadataReader implements MetadataReaderInterface
         private readonly bool $deferAnalysis = false,
         private readonly int $pendingTtl = 300,
         private readonly int $missingTtl = 300,
+        ?MetadataRegistry $registry = null,
     ) {
+        $this->registry = $registry ?? new MetadataRegistry();
     }
 
     public function getMetadata(string $src): ImageMetadata
@@ -97,11 +99,18 @@ final class MetadataReader implements MetadataReaderInterface
             return $this->analyze($this->pathResolver->resolve($src), $item);
         };
 
-        $entry = $force ? $this->refresh($src, $analyze) : $this->fetch($src, $analyze);
+        // Straight from the pool: what this request read earlier may be exactly the
+        // provisional entry being replaced here.
+        $key = MetadataCacheKey::for($src);
+        $entry = $force ? $this->refresh($key, $analyze) : $this->load($key, $analyze);
         if (!$entry->isComplete()) {
             // A provisional or unresolvable entry is still within its TTL: replace it now.
-            $this->refresh($src, $analyze);
+            $this->refresh($key, $analyze);
         }
+
+        // Dropped rather than updated, so warming a whole library from one process does
+        // not fill the registry; the next read of this source goes to the pool again.
+        $this->registry->forget($key);
 
         return $analyzed;
     }
@@ -115,22 +124,43 @@ final class MetadataReader implements MetadataReaderInterface
     }
 
     /**
+     * Reads a source for rendering: from the registry when this request already read (or
+     * preloaded) it, from the pool otherwise.
+     *
      * @param \Closure(ItemInterface): MetadataCacheEntry $compute
      */
     private function fetch(string $src, \Closure $compute): MetadataCacheEntry
     {
-        $entry = $this->cache->get(self::key($src), $compute);
+        $key = MetadataCacheKey::for($src);
+        $entry = $this->registry->get($key);
+        if (null === $entry) {
+            $entry = $this->load($key, $compute);
+        } elseif ($entry->isStale()) {
+            $entry = $this->refresh($key, $compute);
+        }
 
-        return $entry->isStale() ? $this->refresh($src, $compute) : $entry;
+        $this->registry->set($key, $entry);
+
+        return $entry;
     }
 
     /**
      * @param \Closure(ItemInterface): MetadataCacheEntry $compute
      */
-    private function refresh(string $src, \Closure $compute): MetadataCacheEntry
+    private function load(string $key, \Closure $compute): MetadataCacheEntry
+    {
+        $entry = $this->cache->get($key, $compute);
+
+        return $entry->isStale() ? $this->refresh($key, $compute) : $entry;
+    }
+
+    /**
+     * @param \Closure(ItemInterface): MetadataCacheEntry $compute
+     */
+    private function refresh(string $key, \Closure $compute): MetadataCacheEntry
     {
         // An infinite beta is the cache contract's way to force a recomputation.
-        return $this->cache->get(self::key($src), $compute, \INF);
+        return $this->cache->get($key, $compute, \INF);
     }
 
     private function computeOnMiss(string $src, ItemInterface $item): MetadataCacheEntry
@@ -225,15 +255,5 @@ final class MetadataReader implements MetadataReaderInterface
         }
 
         return [$size[0], $size[1]];
-    }
-
-    /**
-     * Leading slashes are not significant to any built-in resolver ("/uploads/a.jpg" and
-     * "uploads/a.jpg" are the same file), so they must not split the cache either — the
-     * warm command and templates would otherwise easily warm and read different entries.
-     */
-    private static function key(string $src): string
-    {
-        return self::KEY_PREFIX.md5(ltrim($src, '/'));
     }
 }

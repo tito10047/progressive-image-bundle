@@ -95,6 +95,10 @@ The bundle never generates an image larger than the original. If you need 1200px
 To retrieve dimensions and Blurhash, the bundle doesn't load the entire image into RAM (no 20MB files in memory). It uses PHP streams to read only the necessary header
 bytes.
 
+### Batched Metadata Lookups
+
+Each source's metadata is read from the cache once per request, and a whole list can be fetched with a single `getItems()` call: `{% do pgi_preload_metadata(cards|map(c => c.image)) %}`. This also works with a database-backed pool. → [Caching: One round-trip per page](https://pgi.blue/guide/caching#one-round-trip-per-page)
+
 ### Content-Addressed Variant Generation
 
 Every generated file is identified by an HMAC hash of its source + processing spec — the same request from any request or worker produces the same file, with no

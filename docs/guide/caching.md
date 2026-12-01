@@ -36,6 +36,58 @@ set.
 
 To keep using another service altogether, set `progressive_image.cache` to its id.
 
+### One round-trip per page
+
+A source's metadata is read from the pool when the image renders. Each read is one
+round-trip to the backend, e.g. one `SELECT` on `cache.adapter.doctrine_dbal` or one `GET`
+on Redis. Two things keep a page from paying one per image:
+
+- **Within a request, every source is read once.** Entries the request has already read
+  are kept in memory (`MetadataRegistry`), so a logo repeated on every card costs one
+  lookup, not one per card. The memory is emptied on `kernel.reset`: between two requests
+  of a long-running worker (FrankenPHP worker mode, RoadRunner, ...) and between two
+  Messenger messages. An entry held in memory is still checked against its file, so a
+  replaced file is picked up right away. TTL-based changes (`pending_ttl`, `missing_ttl`,
+  `ttl`) are picked up by the next request.
+- **A list can be fetched in one batch.** Preload its sources before rendering it. The
+  sources are fetched with a single PSR-6 `getItems()` call (one `SELECT ... IN (...)` on
+  DBAL/PDO, one `MGET` on Redis), and rendering them afterwards costs the pool nothing:
+
+```twig
+{% do pgi_preload_metadata(restaurants|map(r => r.thumbnail)|merge(restaurants|map(r => r.logo))) %}
+
+{% for restaurant in restaurants %}
+    <twig:pgi:Image :src="restaurant.thumbnail" alt="" />
+    <twig:pgi:Image :src="restaurant.logo" alt="" />
+{% endfor %}
+```
+
+or from PHP, e.g. in the controller that loads the list:
+
+```php
+use Tito10047\ProgressiveImageBundle\Service\MetadataPreloaderInterface;
+
+public function __construct(private MetadataPreloaderInterface $metadataPreloader) {}
+
+// ...
+$this->metadataPreloader->preload(array_map(fn (Restaurant $r) => $r->getThumbnail(), $restaurants));
+```
+
+Pass the same values the template passes as `src`. `null` and empty values are skipped,
+and so are sources this request has already read. A source that is not cached yet is left
+alone. Rendering it computes and stores its metadata exactly as without preloading, so a
+cold cache costs one `getItems()` plus one lookup per missing source, and the next request
+costs only the `getItems()`. Preloading never changes what is rendered, only how many
+round-trips it takes.
+
+Batching needs a PSR-6 pool (`Psr\Cache\CacheItemPoolInterface`). Every Symfony cache pool
+is one. If `progressive_image.cache` names a service that only implements the contracts
+`CacheInterface`, preloading does nothing (a notice is logged once) and each source is
+read on its own.
+
+`preload` here is not the `preload` prop of `<twig:pgi:Image>`, which emits
+`<link rel="preload">` for the browser.
+
 ### Keep it out of the request
 
 `metadata.strategy` decides what happens when a source is rendered for the first time:

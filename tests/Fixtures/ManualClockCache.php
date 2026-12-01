@@ -24,10 +24,24 @@ final class ManualClockCache implements CacheInterface
     /** @var array<string, array{value: string, expiresAt: int|null}> */
     private array $items = [];
     private int $now = 0;
+    private int $getCalls = 0;
 
     public function advance(int $seconds): void
     {
         $this->now += $seconds;
+    }
+
+    /**
+     * Calls to get() so far: each is one round-trip to a real pool.
+     */
+    public function getCalls(): int
+    {
+        return $this->getCalls;
+    }
+
+    public function resetGetCalls(): void
+    {
+        $this->getCalls = 0;
     }
 
     public function count(): int
@@ -40,6 +54,7 @@ final class ManualClockCache implements CacheInterface
      */
     public function get(string $key, callable $callback, ?float $beta = null, ?array &$metadata = null): mixed
     {
+        ++$this->getCalls;
         $stored = $this->items[$key] ?? null;
         if (null !== $stored && \INF !== $beta && (null === $stored['expiresAt'] || $stored['expiresAt'] > $this->now)) {
             return unserialize($stored['value']);

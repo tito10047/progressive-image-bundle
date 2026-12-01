@@ -15,10 +15,14 @@ use Tito10047\ProgressiveImageBundle\Analyzer\GdImageAnalyzer;
 use Tito10047\ProgressiveImageBundle\Analyzer\ImagickAnalyzer;
 use Tito10047\ProgressiveImageBundle\Event\KernelResponseEventListener;
 use Tito10047\ProgressiveImageBundle\Loader\FileSystemLoader;
+use Tito10047\ProgressiveImageBundle\Metadata\MetadataRegistry;
+use Tito10047\ProgressiveImageBundle\Metadata\PoolMetadataPreloader;
 use Tito10047\ProgressiveImageBundle\Resolver\AssetMapperResolver;
 use Tito10047\ProgressiveImageBundle\Resolver\FileSystemResolver;
+use Tito10047\ProgressiveImageBundle\Service\MetadataPreloaderInterface;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReader;
 use Tito10047\ProgressiveImageBundle\Service\PreloadCollector;
+use Tito10047\ProgressiveImageBundle\Twig\MetadataPreloadExtension;
 
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
@@ -42,6 +46,27 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$pathResolver', service('progressive_image.resolver.default'))
         ->arg('$ttl', null)
         ->arg('$fallbackPath', null)
+        ->arg('$registry', service(MetadataRegistry::class))
+    ;
+
+    // Request-scoped: emptied between two requests of a long-running worker.
+    $services->set(MetadataRegistry::class)
+        ->tag('kernel.reset', ['method' => 'reset'])
+    ;
+
+    // Its $cache is set to the same service as MetadataReader's by the extension.
+    $services->set(PoolMetadataPreloader::class)
+        ->arg('$cache', service('progressive_image.metadata_cache'))
+        ->arg('$registry', service(MetadataRegistry::class))
+        ->arg('$logger', service('logger')->ignoreOnInvalid())
+    ;
+    $services->alias(MetadataPreloaderInterface::class, PoolMetadataPreloader::class)
+        ->public()
+    ;
+
+    $services->set(MetadataPreloadExtension::class)
+        ->arg('$preloader', service(MetadataPreloaderInterface::class))
+        ->tag('twig.extension')
     ;
 
     $services->set('progressive_image.filesystem.loader', FileSystemLoader::class);

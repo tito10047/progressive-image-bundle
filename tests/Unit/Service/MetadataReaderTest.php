@@ -23,6 +23,7 @@ use Tito10047\ProgressiveImageBundle\Exception\ImageProcessingException;
 use Tito10047\ProgressiveImageBundle\Exception\PathResolutionException;
 use Tito10047\ProgressiveImageBundle\Loader\FileSystemLoader;
 use Tito10047\ProgressiveImageBundle\Loader\LoaderInterface;
+use Tito10047\ProgressiveImageBundle\Metadata\MetadataRegistry;
 use Tito10047\ProgressiveImageBundle\Resolver\FileSystemResolver;
 use Tito10047\ProgressiveImageBundle\Service\MetadataReader;
 use Tito10047\ProgressiveImageBundle\Tests\Fixtures\ManualClockCache;
@@ -38,6 +39,7 @@ class MetadataReaderTest extends TestCase
     /** @var list<object> */
     private array $events = [];
     private CountingAnalyzer $analyzer;
+    private MetadataRegistry $registry;
 
     protected function setUp(): void
     {
@@ -47,6 +49,7 @@ class MetadataReaderTest extends TestCase
         $this->fs->copy(self::FIXTURE, $this->root.'/image.png');
 
         $this->cache = new ManualClockCache();
+        $this->registry = new MetadataRegistry();
         $this->dispatcher = new EventDispatcher();
         foreach ([ImageNotFoundEvent::NAME, ImageMetadataDeferredEvent::NAME] as $eventName) {
             $this->dispatcher->addListener($eventName, function (object $event): void {
@@ -74,12 +77,63 @@ class MetadataReaderTest extends TestCase
         $this->assertEquals($first, $second);
     }
 
+    public function testRepeatedReadsWithinARequestCostThePoolOneLookup(): void
+    {
+        $reader = $this->reader();
+        $reader->getMetadata('image.png');
+        $this->nextRequest(0);
+        $this->cache->resetGetCalls();
+
+        $reader->getMetadata('image.png');
+        $reader->getMetadata('/image.png');
+        $reader->getMetadata('image.png');
+
+        $this->assertSame(1, $this->cache->getCalls());
+    }
+
+    public function testFallbackIsReadFromThePoolOncePerRequest(): void
+    {
+        $this->fs->copy(self::FIXTURE, $this->root.'/fallback.png');
+        $reader = $this->reader(fallbackPath: 'fallback.png');
+        $reader->getMetadata('missing.png');
+        $this->nextRequest(0);
+        $this->cache->resetGetCalls();
+
+        $reader->getMetadata('missing.png');
+        $reader->getMetadata('missing.png');
+        $reader->getMetadata('other-missing.png');
+
+        $this->assertSame(3, $this->cache->getCalls(), 'One lookup each for both sources and one for the shared fallback.');
+    }
+
+    public function testWarmReplacesTheProvisionalEntryThisRequestAlreadyRead(): void
+    {
+        $reader = $this->reader(defer: true);
+        $this->assertNull($reader->getMetadata('image.png')->originalHash);
+
+        $reader->warm('image.png');
+
+        $this->assertNotNull($reader->getMetadata('image.png')->originalHash);
+        $this->assertSame(1, $this->registry->count(), 'Only the re-read entry is held, warm() itself adds none.');
+    }
+
+    public function testWarmDoesNotFillTheRegistry(): void
+    {
+        $this->fs->copy(self::FIXTURE, $this->root.'/other.png');
+        $reader = $this->reader();
+
+        $reader->warm('image.png');
+        $reader->warm('other.png', force: true);
+
+        $this->assertSame(0, $this->registry->count());
+    }
+
     public function testCompleteMetadataNeverExpiresWithoutTtl(): void
     {
         $reader = $this->reader();
         $reader->getMetadata('image.png');
 
-        $this->cache->advance(10 * 365 * 86400);
+        $this->nextRequest(10 * 365 * 86400);
         $reader->getMetadata('image.png');
 
         $this->assertSame(1, $this->analyzer->calls());
@@ -115,7 +169,7 @@ class MetadataReaderTest extends TestCase
         $this->assertNotResolvable($reader, 'missing.png');
         $this->assertCount(1, $this->events, 'ImageNotFoundEvent must be dispatched once while the miss is remembered.');
 
-        $this->cache->advance(61);
+        $this->nextRequest(61);
         $this->assertNotResolvable($reader, 'missing.png');
         $this->assertCount(2, $this->events);
         $this->assertInstanceOf(ImageNotFoundEvent::class, $this->events[1]);
@@ -199,7 +253,7 @@ class MetadataReaderTest extends TestCase
         $reader->getMetadata('image.png');
         $this->assertCount(1, $this->events);
 
-        $this->cache->advance(121);
+        $this->nextRequest(121);
         $reader->getMetadata('image.png');
         $this->assertCount(2, $this->events);
         $this->assertSame(0, $this->analyzer->calls());
@@ -289,7 +343,18 @@ class MetadataReaderTest extends TestCase
             $defer,
             $pendingTtl,
             $missingTtl,
+            $this->registry,
         );
+    }
+
+    /**
+     * Lets time pass until a later request: the clock moves and the registry is reset, as
+     * kernel.reset does between two requests.
+     */
+    private function nextRequest(int $seconds): void
+    {
+        $this->cache->advance($seconds);
+        $this->registry->reset();
     }
 
     private function assertUnanalyzable(MetadataReader $reader, string $src): void

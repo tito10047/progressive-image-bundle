@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Metadata of the images on a page is no longer read from the metadata pool once per
+  rendered image:
+  - Within a request, each source is read once. Entries the request has already read
+    are held in memory (`MetadataRegistry`, emptied on `kernel.reset`, so long-running
+    workers do not carry them over to the next request).
+  - `MetadataPreloaderInterface::preload(iterable $sources)` and the Twig function
+    `pgi_preload_metadata(sources)` fetch a whole list in a single PSR-6 `getItems()`
+    call, e.g. one `SELECT ... IN` on `cache.adapter.doctrine_dbal`.
+
+  A list of 12 cards with a thumbnail and a shared logo each (24 images) went from 24 pool
+  lookups to 13 without preloading and to 1 with it. See *Caching: One round-trip per page*.
+
+### Changed
+
+- Within one request (or between two `kernel.reset`s of a long-running process), a
+  source's metadata is read from the pool only once. A file replaced on disk is still
+  picked up right away. A pending, missing or `ttl`-limited entry that expires mid-request
+  is picked up by the next request instead of the next render.
+
 ## [2.0.1-rc1] - 2026-11-29
 
 ### Changed
